@@ -1,0 +1,95 @@
+# ──────────────────────────────────────────────────────────────
+# run-evals.yaml — Execute evaluations across all scenarios
+# ──────────────────────────────────────────────────────────────
+#
+# Usage:
+#   Execute evaluator:recipes/run-evals.yaml with project_path='.' strategy_override=''
+#
+# Prerequisites:
+#   - eval/rubric.yaml must exist (created by define-evals)
+#   - eval/config.yaml must exist (created by define-evals)
+#   - eval/scenarios/ must contain scenario YAML files
+#
+# This recipe runs a single evaluation round:
+#   1. Loads config, rubric, and scenario list
+#   2. Iterates over each scenario (foreach loop)
+#   3. Writes round results and updates the dashboard
+#
+# No approval gate — runs to completion automatically.
+# ──────────────────────────────────────────────────────────────
+
+name: run-evals
+description: >
+  Execute evaluations across all scenarios — loads config, runs the system
+  under test for each scenario, judges outputs, and writes results.
+version: "1.0.0"
+author: Evaluator Bundle
+tags: [evaluation, scoring, judge, dashboard, foreach]
+
+context:
+  project_path:
+    description: Path to the project to evaluate
+    default: "."
+  strategy_override:
+    description: Override the evaluation strategy from config (single-judge, multi-jury, adversarial-critics)
+    default: ""
+
+stages:
+  - name: evaluation
+    description: Run the full evaluation pipeline across all scenarios
+    approval:
+      required: false
+    steps:
+      - name: load-config
+        description: >
+          Read rubric.yaml, config.yaml, list scenario files, and determine
+          the next round number for this evaluation run.
+        delegate_to: evaluator:repo-scanner
+        inputs:
+          project_path: "{{project_path}}"
+          strategy_override: "{{strategy_override}}"
+        parse_json: true
+        output: eval_config
+
+      - name: evaluate-scenarios
+        description: Iterate over each scenario, run SUT, and judge output
+        foreach: "{{eval_config.scenarios}}"
+        as: scenario_path
+        steps:
+          - name: read-scenario
+            description: Read the scenario YAML file
+            inputs:
+              scenario_path: "{{scenario_path}}"
+            output: current_scenario
+
+          - name: run-sut
+            description: Invoke the system under test based on config (agent/recipe/command)
+            inputs:
+              current_scenario: "{{current_scenario}}"
+              eval_config: "{{eval_config}}"
+            output: sut_output
+            on_error: continue
+
+          - name: judge-output
+            description: Judge the SUT output against the rubric for this scenario
+            delegate_to: evaluator:judge
+            inputs:
+              strategy: "{{eval_config.strategy}}"
+              rubric: "{{eval_config.rubric}}"
+              scenario: "{{current_scenario}}"
+              sut_output: "{{sut_output}}"
+            output: scenario_result
+            on_error: continue
+
+        collect: all_results
+
+      - name: write-results
+        description: >
+          Write round results to eval/results/, update scorecard.yaml,
+          regenerate dashboard.html, and present a summary.
+        delegate_to: evaluator:reporter
+        inputs:
+          eval_config: "{{eval_config}}"
+          all_results: "{{all_results}}"
+          project_path: "{{project_path}}"
+        output: round_summary

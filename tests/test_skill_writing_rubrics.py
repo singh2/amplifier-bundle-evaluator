@@ -46,7 +46,9 @@ class TestSkillFrontmatter:
         frontmatter_markers = [
             i for i, line in enumerate(lines) if line.strip() == "---"
         ]
-        assert len(frontmatter_markers) >= 2, "Frontmatter must have opening and closing ---"
+        assert len(frontmatter_markers) >= 2, (
+            "Frontmatter must have opening and closing ---"
+        )
 
 
 class TestSkillContent:

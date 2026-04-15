@@ -25,9 +25,7 @@ class TestMethodologySections:
 
     def test_has_12_top_level_sections(self):
         content = _read()
-        h2_sections = [
-            line for line in content.splitlines() if line.startswith("## ")
-        ]
+        h2_sections = [line for line in content.splitlines() if line.startswith("## ")]
         assert len(h2_sections) == 12, (
             f"Expected 12 ## sections, got {len(h2_sections)}: {h2_sections}"
         )

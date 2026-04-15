@@ -1,0 +1,40 @@
+bundle:
+  name: evaluator-behavior
+  version: 1.0.0
+  description: |
+    Evaluation framework with specialized agents for defining, running, and tracking
+    project evaluations.
+
+    Provides 5 agents:
+    - repo-scanner: Scans project repos to understand nature and quality dimensions
+    - rubric-designer: Proposes evaluation rubrics from scan + methodology
+    - scenario-generator: Builds coverage matrix of test scenarios
+    - judge: Configurable evaluation engine (single, jury, adversarial)
+    - reporter: Generates dashboard HTML and updates scorecard
+
+    Core principles:
+    - Automated repo scan proposes evaluations; user refines
+    - Justification-before-score for all judge strategies
+    - Adversarial model selection (never grade your own homework)
+    - Longitudinal tracking via scorecard.csv and dashboard.html
+
+    Compose onto your bundle for evaluation capabilities.
+
+tools:
+  - module: tool-skills
+    source: git+https://github.com/microsoft/amplifier-module-tool-skills@main
+    config:
+      skills:
+        - "git+https://github.com/anthropics/amplifier-bundle-evaluator@main#subdirectory=skills"
+
+agents:
+  include:
+    - evaluator:repo-scanner
+    - evaluator:rubric-designer
+    - evaluator:scenario-generator
+    - evaluator:judge
+    - evaluator:reporter
+
+context:
+  include:
+    - evaluator:context/evaluator-awareness.md

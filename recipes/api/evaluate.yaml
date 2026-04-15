@@ -1,0 +1,112 @@
+# ══════════════════════════════════════════════════════════════
+# evaluate.yaml — STABLE PUBLIC API for running evaluations
+# ══════════════════════════════════════════════════════════════
+#
+# This is the STABLE PUBLIC API. External bundles call this recipe
+# to run evaluations. Do not change the input/output contract
+# without a major version bump.
+#
+# ── INPUT CONTRACT ───────────────────────────────────────────
+#
+#   repo_path        (required)  Path to the repository to evaluate.
+#   rubric_path      (optional)  Override path to rubric YAML file.
+#                                Default: {repo_path}/eval/rubric.yaml
+#   scenarios_path   (optional)  Override path to scenarios directory.
+#                                Default: {repo_path}/eval/scenarios/
+#   strategy         (optional)  Evaluation strategy to use.
+#                                One of: single-judge, multi-jury, adversarial-critics
+#                                Default: read from config.yaml
+#
+# ── OUTPUT CONTRACT ──────────────────────────────────────────
+#
+#   Returns JSON with the following structure:
+#   {
+#     "round_number":      integer,
+#     "timestamp":         ISO-8601 string,
+#     "overall_score":     float (1.0-5.0),
+#     "verdict":           "PASS" | "MARGINAL" | "FAIL",
+#     "dimension_scores":  { "<key>": { "score": float, "justification": string } },
+#     "scenario_results":  [ { "scenario_id": string, "score": float, "verdict": string } ],
+#     "delta_vs_previous": { "overall": float, "dimensions": { "<key>": float } } | null,
+#     "artifacts":         { "results_path": string, "dashboard_path": string }
+#   }
+#
+# ── COMPOSITION EXAMPLE ──────────────────────────────────────
+#
+#   An improvement-loop bundle can compose with this API:
+#
+#   steps:
+#     - name: run-evaluation
+#       type: recipe
+#       recipe: evaluator:recipes/api/evaluate.yaml
+#       inputs:
+#         repo_path: "{{project_path}}"
+#         strategy: "single-judge"
+#       output: eval_result
+#
+#     - name: check-verdict
+#       prompt: >
+#         The evaluation returned verdict: {{eval_result.verdict}}
+#         with overall score: {{eval_result.overall_score}}.
+#         Decide whether to continue improving or stop.
+#
+# ══════════════════════════════════════════════════════════════
+
+name: evaluate
+description: Stable facade for running evaluations — the public API for external callers
+version: "1.0.0"
+author: Evaluator Bundle
+tags: [evaluation, api, facade, composition]
+
+context:
+  repo_path:
+    description: Path to the repository to evaluate
+    required: true
+  rubric_path:
+    description: "Override path to rubric YAML file (default: {repo_path}/eval/rubric.yaml)"
+    default: ""
+  scenarios_path:
+    description: "Override path to scenarios directory (default: {repo_path}/eval/scenarios/)"
+    default: ""
+  strategy:
+    description: Evaluation strategy override (single-judge, multi-jury, adversarial-critics)
+    default: ""
+
+stages:
+  - name: evaluate
+    description: Resolve config, run evaluation, and return structured results
+    steps:
+      - name: resolve-config
+        description: >
+          Resolve effective paths for rubric, config, and scenarios.
+          Verify all required files exist. Read rubric and config content.
+          Determine the next round number from existing results.
+        delegate_to: evaluator:repo-scanner
+        inputs:
+          repo_path: "{{repo_path}}"
+          rubric_path: "{{rubric_path}}"
+          scenarios_path: "{{scenarios_path}}"
+          strategy: "{{strategy}}"
+        parse_json: true
+        output: resolved_config
+
+      - name: run-evaluation
+        description: >
+          Run the full evaluation pipeline using the resolved configuration.
+          Evaluate all scenarios against the rubric using the selected strategy.
+        delegate_to: evaluator:judge
+        inputs:
+          resolved_config: "{{resolved_config}}"
+        output: evaluation_results
+
+      - name: write-and-return
+        description: >
+          Write round results and artifacts to disk. Update the scorecard
+          and regenerate the dashboard. Return the structured facade output
+          matching the output contract documented in this file's header.
+        delegate_to: evaluator:reporter
+        inputs:
+          resolved_config: "{{resolved_config}}"
+          evaluation_results: "{{evaluation_results}}"
+          repo_path: "{{repo_path}}"
+        output: facade_result

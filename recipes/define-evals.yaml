@@ -1,0 +1,116 @@
+# ──────────────────────────────────────────────────────────────
+# define-evals.yaml — Staged recipe for setting up evaluations
+# ──────────────────────────────────────────────────────────────
+#
+# Usage:
+#   Execute evaluator:recipes/define-evals.yaml with project_path='.' reference_projects='' user_guidance=''
+#
+# This recipe walks through three stages with approval gates:
+#   1. Discovery & rubric design (scan project, propose rubric)
+#   2. Scenario generation (create test cases)
+#   3. Artifact generation (write files, create dashboard shell)
+#
+# Each stage pauses for human review before proceeding.
+# ──────────────────────────────────────────────────────────────
+
+name: define-evals
+description: >
+  Staged recipe for defining evaluations — scans a project, designs a rubric,
+  generates scenarios, and writes all artifacts with approval gates at each stage.
+version: "1.0.0"
+author: Evaluator Bundle
+tags: [evaluation, rubric, scenarios, setup, staged]
+
+context:
+  project_path:
+    description: Path to the project to evaluate
+    default: "."
+  reference_projects:
+    description: Comma-separated paths to reference projects for comparison
+    default: ""
+  user_guidance:
+    description: Free-text guidance on what to focus the evaluation on
+    default: ""
+
+stages:
+  # ── Stage 1: Discovery and Rubric ──────────────────────────
+  - name: discovery-and-rubric
+    description: Scan the project and design a rubric for approval
+    approval:
+      required: true
+      message: >
+        Review the proposed rubric above. Approve to proceed with scenario
+        generation, or deny with feedback to revise.
+    steps:
+      - name: scan-project
+        description: Scan the project to understand its structure, purpose, and quality signals
+        delegate_to: evaluator:repo-scanner
+        inputs:
+          project_path: "{{project_path}}"
+          reference_projects: "{{reference_projects}}"
+          user_guidance: "{{user_guidance}}"
+        output: scan_results
+
+      - name: design-rubric
+        description: Design an evaluation rubric based on scan results
+        delegate_to: evaluator:rubric-designer
+        prompt: >
+          What does quality mean to you?
+
+          Based on the scan results, design an evaluation rubric that captures
+          the most important quality dimensions for this project.
+        inputs:
+          scan_results: "{{scan_results}}"
+          user_guidance: "{{user_guidance}}"
+        output: rubric_proposal
+
+  # ── Stage 2: Scenario Generation ───────────────────────────
+  - name: scenario-generation
+    description: Generate evaluation scenarios for approval
+    approval:
+      required: true
+      message: >
+        Review the proposed scenarios above. Approve to write all artifacts
+        to disk, or deny with feedback to revise.
+    steps:
+      - name: generate-scenarios
+        description: Generate test scenarios covering the rubric dimensions
+        delegate_to: evaluator:scenario-generator
+        inputs:
+          scan_results: "{{scan_results}}"
+          rubric_proposal: "{{rubric_proposal}}"
+          user_guidance: "{{user_guidance}}"
+        output: scenarios
+
+  # ── Stage 3: Artifact Generation ───────────────────────────
+  - name: artifact-generation
+    description: Write rubric, config, scenarios, and dashboard shell to disk
+    steps:
+      - name: write-artifacts
+        description: Write rubric.yaml, config.yaml, and scenario files to eval/
+        delegate_to: evaluator:rubric-designer
+        inputs:
+          rubric_proposal: "{{rubric_proposal}}"
+          scenarios: "{{scenarios}}"
+          scan_results: "{{scan_results}}"
+        output: artifacts_written
+
+      - name: generate-dashboard-shell
+        description: Create the initial dashboard.html shell
+        delegate_to: evaluator:reporter
+        inputs:
+          artifacts_written: "{{artifacts_written}}"
+        output: dashboard_created
+
+      - name: present-next-steps
+        description: Present completion summary and next steps to the user
+        prompt: >
+          Summarize what was created and explain how to run evaluations next:
+            - eval/rubric.yaml — the evaluation rubric
+            - eval/config.yaml — evaluation configuration
+            - eval/scenarios/ — test scenario files
+            - eval/dashboard.html — dashboard shell
+
+          Suggest running: evaluator:recipes/run-evals.yaml
+        output: next_steps
+        on_error: continue

@@ -25,7 +25,7 @@ tools:
     source: git+https://github.com/microsoft/amplifier-module-tool-skills@main
     config:
       skills:
-        - "git+https://github.com/anthropics/amplifier-bundle-evaluator@main#subdirectory=skills"
+        - "evaluator:skills"
 
 agents:
   include:

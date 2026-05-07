@@ -183,3 +183,56 @@ Write these files:
 - `eval/scorecard.csv` — Updated with latest round data
 - `eval/rounds/round-NN/report.md` — Per-round summary report
 - `eval/dashboard.html` — Self-contained interactive dashboard
+
+## Pre-Flight: Anti-Pattern Check
+
+Before emitting `dashboard.html`, run the 24-pattern catalog from `design/DESIGN.md §9` against the planned output. Categorize findings by severity:
+
+- `info` — cosmetic; record but do not block
+- `warn` — should fix; record, render dashboard with warning banner at top
+- `block` — halts generation
+
+### Procedure
+
+1. **Render the dashboard HTML to a string in memory.** Do not write to disk yet.
+2. **For each pattern in DESIGN.md §9:**
+   - Apply the detection rule (CSS selector match, regex, structural parse).
+   - Record any matches as findings: `{pattern_id, severity, location, evidence}`.
+3. **If any `block` finding is present:**
+   - Write findings to `<round_dir>/dashboard-preflight.json`
+   - Write a stub `dashboard.html` that lists the block-severity findings inline
+   - Do NOT write the planned dashboard
+   - Surface a clear next-step message in the round summary: "N block-severity anti-patterns blocked dashboard generation. See dashboard-preflight.json."
+4. **If only `warn`/`info` findings:**
+   - Write the planned dashboard
+   - Append a small warning banner at top: "N findings — see dashboard-preflight.json"
+5. **If zero findings:** write the dashboard cleanly, no banner.
+
+### Detection notes per pattern (selected)
+
+- **Pattern 1** (rounded card + left-border accent) — selector match: `.card[style*="border-radius"][style*="border-left"]` or equivalent class composition
+- **Pattern 3** (box-shadow on >50% of containers) — count `.card`, `.panel`, etc.; count those with `box-shadow`; flag if ratio > 0.5
+- **Pattern 5** (stock gradient backgrounds) — regex on inline styles and stylesheet: `linear-gradient.*(7c3aed|9333ea|d946ef|f97316|14b8a6|10b981)` family
+- **Pattern 11** (emoji as UI icons) — regex match on emoji unicode ranges in DOM text content of `<button>`, `<a>`, `[role="button"]` elements
+- **Pattern 15** (proportional digits in tabular data) — check that `<td>` elements with class `score`, `metric`, `delta` have `font-feature-settings` or `font-variant-numeric: tabular-nums`
+- **Pattern 23** (generic CTAs) — regex match on banned phrases in `<button>` and `<a>` text content
+
+The full 24-rule list with detection notes lives in `design/DESIGN.md §9`. The agent applies the spirit of the rules even where exact detection is fuzzy — when in doubt, log a `warn`-level finding and let humans decide.
+
+## Self-Evaluation Loop
+
+After successful dashboard generation (no block findings), optionally invoke `recipes/api/evaluate.yaml` recursively against the bundle's own dashboard using `design/AESTHETIC_RUBRIC.md`:
+
+```yaml
+recipe: evaluator:recipes/api/evaluate.yaml
+inputs:
+  repo_path: <bundle root>
+  rubric_path: design/AESTHETIC_RUBRIC.md
+  judge_model: <cross-vendor — must differ from any model in the dashboard's source experiment>
+  experiment_id: aesthetic-self-eval
+  variant_id: <bundle version>
+```
+
+The result is appended to a separate scorecard `design/aesthetic-scorecard.csv`. Score < 4.0 fails CI.
+
+This loop is **opt-in via env var** `EVALUATOR_SELF_EVAL=1` for local runs (it costs cross-vendor API calls). It is REQUIRED in CI for any release commit.

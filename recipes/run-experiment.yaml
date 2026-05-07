@@ -1,0 +1,126 @@
+# evaluator:recipes/run-experiment.yaml
+#
+# Experiment matrix runner — loads an experiment manifest, expands the variant
+# matrix, and calls recipes/api/evaluate.yaml once per cell. Idempotent by
+# default (skips successful cells); pass force_rerun: true to re-execute all.
+
+inputs:
+  - name: experiment_path
+    required: true                          # path to eval/experiments/<name>.yaml
+  - name: repo_path
+    required: true
+  - name: force_rerun
+    required: false
+    default: false
+  - name: dry_run
+    required: false                         # print planned matrix, don't execute
+    default: false
+
+stages:
+  - name: experiment-execution
+    steps:
+      - id: load-and-validate
+        delegate_to: evaluator:experiment-proposer
+        inputs:
+          mode: validate
+          experiment_path: "{{experiment_path}}"
+          repo_path: "{{repo_path}}"
+        prompt: |
+          You are running in VALIDATE mode. Do NOT propose new experiments.
+
+          Load the experiment manifest at {{experiment_path}} and the project
+          config at {{repo_path}}/eval/config.yaml. Expand the variant matrix
+          per docs/EXPERIMENT_FORMAT.md:
+
+          1. For each variant, resolve {orchestrator_model, generator_model,
+             judge_model} via the chain: variant cell → manifest baseline →
+             config default_models → hard error.
+          2. If `adversarial: true`, validate that no cell has same-family
+             judge_model and generator_model. Fail loudly with the offending
+             variant id.
+          3. If `repeats > 1`, expand each variant into N cells with appended
+             repeat-index suffix (`<vid>--rep01`, `<vid>--rep02`, ...).
+          4. Apply `budget.max_cells` and `budget.max_judge_calls` caps. Fail
+             loudly if either would be exceeded.
+          5. Determine round number — find the highest existing round-NN under
+             {{repo_path}}/eval/rounds/ and increment. If `force_rerun` is true,
+             reuse the same round number.
+
+          Return JSON:
+            {
+              "experiment_id": "...",
+              "round_number": NN,
+              "cells": [
+                {
+                  "variant_id": "...",
+                  "orchestrator_model": "...",
+                  "generator_model": "...",
+                  "judge_model": "...",
+                  "scenarios": [...],
+                  "results_path": "<path that will hold this cell's results.yaml>",
+                  "exists": true | false           # whether results already exist
+                },
+                ...
+              ],
+              "validation": "ok"
+            }
+
+          If validation fails, return {"validation": "error", "error_class": "...",
+          "error_message": "..."} and do not produce a cell list.
+        output: matrix_plan
+
+      - id: dry-run-gate
+        if: "{{dry_run}} == true"
+        prompt: |
+          Print the matrix plan and stop. Do not execute cells.
+        output: dry_run_report
+
+      - id: evaluate-cells
+        if: "{{dry_run}} == false"
+        foreach: "{{matrix_plan.cells}}"
+        as: cell
+        skip_if: "{{cell.exists}} and not {{force_rerun}}"
+        delegate_to: evaluator:recipes/api/evaluate
+        inputs:
+          repo_path: "{{repo_path}}"
+          orchestrator_model: "{{cell.orchestrator_model}}"
+          generator_model: "{{cell.generator_model}}"
+          judge_model: "{{cell.judge_model}}"
+          experiment_id: "{{matrix_plan.experiment_id}}"
+          variant_id: "{{cell.variant_id}}"
+        on_error: continue
+        output: cell_results
+
+      - id: aggregate-and-report
+        if: "{{dry_run}} == false"
+        delegate_to: evaluator:reporter
+        inputs:
+          experiment_id: "{{matrix_plan.experiment_id}}"
+          round_number: "{{matrix_plan.round_number}}"
+          cell_results: "{{cell_results}}"
+          matrix_plan: "{{matrix_plan}}"
+        prompt: |
+          You are generating the experiment summary and the Variant Matrix
+          dashboard view (see agents/reporter.md §Variant Matrix).
+
+          Aggregate the per-cell results into:
+            - per-variant overall scores (averaged across scenarios)
+            - per-dimension comparisons across variants
+            - divergence flags (dimensions where variants disagree by > 1.0)
+            - cost actuals (total judge calls, est. token spend if available)
+
+          Regenerate dashboard.html. Default tab for an experiment round must be
+          the Variant Matrix view (rows = scenarios, columns = variants, cells =
+          score badge + verdict pill + thumbnail). Hover affordance shows
+          sut_prompt; click drills into Case Inspector.
+
+          Append per-cell rows to scorecard.csv with the v1.1 columns populated.
+
+          Run the anti-pattern pre-flight (see Task 37) before emitting the
+          dashboard. Block-severity findings halt generation and emit
+          dashboard-preflight.json instead.
+        output: experiment_report
+
+outputs:
+  - name: report
+    value: "{{experiment_report}}"

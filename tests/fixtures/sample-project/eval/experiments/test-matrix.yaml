@@ -1,0 +1,16 @@
+id: test-matrix
+hypothesis: "Fixture experiment for matrix reproducibility test."
+
+baseline:
+  generator_model: nano-banana
+
+variants:
+  - { id: with-gpt5,    judge_model: gpt-5 }
+  - { id: with-claude,  judge_model: claude-opus-4-7 }
+
+adversarial: false
+repeats: 1
+
+budget:
+  max_cells: 10
+  max_judge_calls: 30

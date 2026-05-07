@@ -1,0 +1,20 @@
+default_models:
+  orchestrator_model: claude-opus-4-7
+  generator_model: nano-banana
+  judge_model: gpt-5
+
+judge:
+  strategy: single
+  model: gpt-5
+  temperature: 0
+  note: "Judge must be different model family from SUT. (For the fixture, it doesn't matter — the SUT is deterministic.)"
+
+system_under_test:
+  type: recipe
+  recipe_path: "tests/fixtures/sample-project/synthetic-sut.yaml"
+  inputs: {}
+
+reporting:
+  scorecard_path: "tests/fixtures/sample-project/eval/scorecard.csv"
+  rounds_dir: "tests/fixtures/sample-project/eval/rounds"
+  dashboard_path: "tests/fixtures/sample-project/eval/dashboard.html"

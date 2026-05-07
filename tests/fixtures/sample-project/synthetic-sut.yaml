@@ -1,0 +1,30 @@
+inputs:
+  - name: scenario
+    required: true
+
+stages:
+  - name: emit-output
+    steps:
+      - id: render
+        prompt: |
+          Output exactly the following markdown, substituting {{scenario.name}}
+          and {{scenario.input.prompt}} where indicated:
+
+          # Response: {{scenario.name}}
+
+          ## Original prompt
+          {{scenario.input.prompt}}
+
+          ## Synthetic response
+          This is a deterministic synthetic response for scenario {{scenario.id}}.
+          The fixture's purpose is reproducibility, not realism.
+
+          ## Sections
+          - Introduction
+          - Body
+          - Conclusion
+        output: sut_text
+
+outputs:
+  - name: text
+    value: "{{sut_text}}"

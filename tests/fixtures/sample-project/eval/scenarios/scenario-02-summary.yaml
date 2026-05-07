@@ -1,0 +1,10 @@
+# tests/fixtures/sample-project/eval/scenarios/scenario-02-summary.yaml
+id: scenario-02
+name: "Summary"
+category: representative
+difficulty: easy
+input:
+  prompt: "Summarize the benefits of test fixtures."
+expected_signals:
+  should_contain: ["greeting", "welcome"]
+  should_avoid: ["aggressive language", "personal questions"]

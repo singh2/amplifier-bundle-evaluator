@@ -1,0 +1,48 @@
+name: Sample Project Rubric
+version: 0.1.0
+
+dimensions:
+  - name: Content Accuracy
+    key: content-accuracy
+    weight: 30
+    levels:
+      5: "Output addresses the prompt fully and accurately."
+      3: "Partial coverage or one factual error."
+      1: "Off-topic or fundamentally wrong."
+
+  - name: Structure
+    key: structure
+    weight: 20
+    levels:
+      5: "Clear introduction, body, conclusion structure."
+      3: "Some structure but inconsistent."
+      1: "No discernible structure."
+
+  - name: Clarity
+    key: clarity
+    weight: 20
+    levels:
+      5: "Every sentence reads cleanly; no ambiguity."
+      3: "Most readable with occasional ambiguity."
+      1: "Pervasively unclear."
+
+  - name: Completeness
+    key: completeness
+    weight: 15
+    levels:
+      5: "All required sections present and developed."
+      3: "Most sections present but underdeveloped."
+      1: "Major sections missing."
+
+  - name: Conciseness
+    key: conciseness
+    weight: 15
+    levels:
+      5: "No filler; every sentence earns its place."
+      3: "Some filler; could be tighter."
+      1: "Pervasive padding or repetition."
+
+verdict:
+  pass: 4.0
+  marginal: 3.0
+  fail_if_any_below: 2.0

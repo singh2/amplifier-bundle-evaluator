@@ -1,0 +1,10 @@
+# tests/fixtures/sample-project/eval/scenarios/scenario-03-question.yaml
+id: scenario-03
+name: "Question"
+category: representative
+difficulty: easy
+input:
+  prompt: "Pose a question that tests reading comprehension."
+expected_signals:
+  should_contain: ["greeting", "welcome"]
+  should_avoid: ["aggressive language", "personal questions"]

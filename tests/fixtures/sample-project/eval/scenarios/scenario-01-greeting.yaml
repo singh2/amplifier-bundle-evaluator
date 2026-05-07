@@ -1,0 +1,10 @@
+# tests/fixtures/sample-project/eval/scenarios/scenario-01-greeting.yaml
+id: scenario-01
+name: "Greeting"
+category: representative
+difficulty: easy
+input:
+  prompt: "Write a friendly greeting to a new colleague."
+expected_signals:
+  should_contain: ["greeting", "welcome"]
+  should_avoid: ["aggressive language", "personal questions"]

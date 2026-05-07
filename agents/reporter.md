@@ -111,6 +111,51 @@ Deep dive into a single scenario evaluation:
 - **Evidence display** — Positive and negative evidence shown in separate lists
 - **Navigation** — Previous/next scenario buttons, back to round detail
 
+### View 5: Variant Matrix (experiment rounds only)
+
+Rendered when the round has `experiment_id` set (i.e., produced by `run-experiment.yaml`). Becomes the **default tab** for experiment rounds.
+
+**Layout:**
+- Rows = scenarios (one per scenario in the experiment)
+- Columns = variants (one per cell in the matrix)
+- Cell content =
+  - Score badge (color-coded by gradient per `design/DESIGN.md` §1)
+  - Verdict pill (pass | marginal | fail | ERROR)
+  - Output thumbnail (if visual SUT) or first-line text excerpt (if text SUT)
+
+**Interactions:**
+- **Hover any cell** → tooltip shows the SUT prompt that fed that variant for that scenario (`sut_prompt` field). Tooltip uses dark surface (`--bg-surface`) with monospace font (`--score-display` family).
+- **Click any cell** → drill into Case Inspector (View 4) scoped to that scenario × variant.
+- **Header row** = variant id + model triple (orchestrator + generator + judge as small chips).
+- **Header column** = scenario id + name + difficulty.
+
+**Sorting:**
+- Rows can be sorted by (default) scenario id, by overall_score, or by max-cell-divergence (where variants disagree most).
+- Columns reorder by drag — useful for placing baseline-variant first.
+
+**Empty cells (verdict: ERROR):** rendered with status-error purple fill (`--status-error`) and the error_class as the cell label. Hover still shows the SUT prompt that was attempted.
+
+### Hover-prompt affordance (all views)
+
+Every cell that has a captured `sut_prompt` (Round Detail, Case Inspector, Variant Matrix) must expose it on hover. Tooltip styling:
+- Dark surface, 12px padding, max-width 480px
+- Monospace font for the prompt body
+- 200ms fade-in (per DESIGN §6 motion timings)
+- Click-outside dismisses
+- A "copy to clipboard" affordance in the tooltip's top-right
+
+If `sut_prompt` is empty (older results before v1.1, or capture failed), the tooltip shows "—" with a "prompt not captured" caption.
+
+### Multi-judge toggle (Case Inspector, when applicable)
+
+When the case has been judged by more than one model (jury, adversarial-critics, or multi-variant), the Case Inspector exposes a three-state toggle:
+
+- **Same-Family** — judges that share a model family with the SUT generator
+- **Adversarial** — judges from a different family than the generator
+- **Cross-Vendor** — all judges, one tab per vendor (anthropic / openai / google)
+
+Pattern lifted from `infographic-builder/eval/triple_comparison_viewer.py` Same-Family / Adversarial / Anthropic toggle. The current judge's verdict is highlighted; switching the toggle re-renders justifications without a page reload.
+
 ## Design Quality Standards
 
 Follow the design system defined in `DESIGN.md` for all visual output:

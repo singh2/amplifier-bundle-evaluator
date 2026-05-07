@@ -95,58 +95,77 @@ eval:
     round_reports: true                  # Generate per-round report.md
 ```
 
+### `default_models:` block (v1.1, additive)
+
+Project-level defaults consulted by experiment manifests when a variant cell or the manifest's `baseline:` does not specify a model field.
+
+```yaml
+default_models:
+  orchestrator_model: <string>          # e.g., claude-opus-4-7
+  generator_model: <string>             # e.g., nano-banana
+  judge_model: <string>                 # e.g., gpt-5
+```
+
+All three fields are optional. If a field is not declared and no upstream resolution provides a value, validation fails with `ValidationError: variant <id> has no value for <field>`. The runner never silently defaults.
+
+### `system_under_test.allow_command:` field (v1.1, additive)
+
+When `system_under_test.type: command`, this field MUST be set to `true`. Without it, the runner refuses to execute. The flag forces an explicit "yes I know this runs shell commands" decision per project.
+
+```yaml
+system_under_test:
+  type: command
+  command: "python my_generator.py --scenario {scenario_path} --out {output_dir}"
+  allow_command: true                   # required for type:command; absent or false → runner refuses
+  timeout_seconds: 300                  # default 300, per-scenario override allowed in scenario YAML
+```
+
+`type: agent` and `type: recipe` SUTs do not require this flag (they run inside Amplifier's normal trust boundary).
+
 ---
 
-## Round Results Format (`eval/rounds/round-NN/results.yaml`)
+## Round Results YAML (v1.1)
+
+File: `eval/rounds/round-NN/results.yaml` (or for experiments: `eval/rounds/round-NN/experiment-<id>/variant-<vid>/results.yaml`)
 
 ```yaml
 round:
-  number: 1
-  timestamp: "2026-04-14T15:30:00Z"
+  number: <int>                         # auto-incrementing
+  timestamp: <ISO 8601>
+  rubric_version: <string>              # hash or semver of rubric.yaml at time of run
+  experiment_id: <string | null>        # v1.1 — null for non-experiment rounds
+  variant_id: <string | null>           # v1.1 — null for non-experiment rounds
   config:
-    judge_strategy: "single"
-    judge_model: "gpt-4o"
-    rubric_version: "1.0"
+    orchestrator_model: <string>        # v1.1
+    generator_model: <string>           # v1.1
+    judge_model: <string>
+    judge_strategy: <single | multi-jury | adversarial-critics>
+    rubric_version: <string>
 
-  results:
-    - scenario_id: "scenario-01"
-      scenario_name: "Executive quarterly report presentation"
-      output_path: "rounds/round-01/outputs/scenario-01/"
-      verdict: "PASS"
-      overall_score: 4.2
-      dimensions:
-        - key: "visual-composition"
-          name: "Visual Composition"
-          score: 4
-          justification: "The slides demonstrate strong visual hierarchy with..."
-          evidence_positive:
-            - "Consistent heading sizes across all slides"
-            - "Effective use of whitespace in data slides"
-          evidence_negative:
-            - "Slide 7 has slightly cramped footer area"
-          confidence: "high"
-        - key: "content-fidelity"
-          score: 5
-          justification: "All quarterly data points accurately represented..."
-          # ... (same structure per dimension)
-
-  summary:
-    total_scenarios: 11
-    passed: 8
-    marginal: 2
-    failed: 1
-    errors: 0                           # SUT_ERROR or JUDGE_ERROR count
-    overall_average: 4.1
-    dimension_averages:
-      visual-composition: 4.0
-      content-fidelity: 4.3
-      # ... per dimension
-    delta_vs_previous:                   # null for round 1
-      overall: +0.3
-      dimensions:
-        visual-composition: +0.2
-        content-fidelity: +0.5
+results:
+  - scenario_id: <string>
+    scenario_name: <string>
+    output_path: <relative path>
+    sut_prompt: |                       # v1.1 — captured prompt that fed the SUT
+      <full prompt text>
+    judge_prompts:                      # v1.1 — one prompt per dimension
+      <dimension_key>: |
+        <full judge prompt text>
+    verdict: <pass | marginal | fail | ERROR>
+    overall_score: <float>
+    dimensions:
+      - dimension_key: <string>
+        dimension_name: <string>
+        score: <int 1-5>
+        justification: <string>
+        evidence_positive: [<string>, ...]
+        evidence_negative: [<string>, ...]
+        confidence: <float 0-1>
+    error_class: <string | null>        # populated when verdict: ERROR
+    error_message: <string | null>
 ```
+
+Backward compatibility: v1.0 readers tolerate missing `experiment_id`, `variant_id`, `sut_prompt`, `judge_prompts`, `error_class`, `error_message` fields.
 
 ---
 
@@ -155,13 +174,12 @@ round:
 One row per scenario per round. Columns:
 
 ```
-round,scenario_id,overall_score,verdict,dim_visual-composition,dim_content-fidelity,dim_text-readability,...,timestamp
-1,scenario-01,4.2,PASS,4,5,4,...,2026-04-14T15:30:00Z
-1,scenario-02,3.1,MARGINAL,3,3,4,...,2026-04-14T15:31:00Z
-2,scenario-01,4.5,PASS,5,5,4,...,2026-04-15T10:00:00Z
+round,scenario_id,scenario_name,verdict,overall_score,d1,d2,...,dN,experiment_id,variant_id,orchestrator_model,generator_model,judge_model
 ```
 
 Dimension columns are prefixed with `dim_` followed by the dimension key from the rubric.
+
+The five rightmost columns (`experiment_id`, `variant_id`, `orchestrator_model`, `generator_model`, `judge_model`) are v1.1 additions. v1.0 readers tolerant of missing columns continue to work. For non-experiment rounds, `experiment_id` and `variant_id` are empty strings.
 
 ---
 
@@ -185,7 +203,7 @@ Each judge call for a single dimension returns:
 
 ---
 
-## Facade Recipe Output Contract (`recipes/api/evaluate.yaml`)
+## Facade Output JSON (v1.1)
 
 The facade returns a structured evaluation result:
 
@@ -217,6 +235,31 @@ The facade returns a structured evaluation result:
     "scorecard_path": "eval/scorecard.csv"
   }
 }
+```
+
+v1.1 additive output fields:
+
+```yaml
+# (existing v1.0 fields preserved verbatim)
+result:
+  round_number: <int>
+  timestamp: <ISO 8601>
+  overall_score: <float>
+  verdict: <string>
+  dimension_scores: { ... }
+  scenario_results: [ ... ]
+  delta_vs_previous: { ... }
+  artifacts:
+    results_path: <path>
+    dashboard_path: <path>
+  # v1.1 additions
+  experiment_id: <string | null>
+  variant_id: <string | null>
+  config:
+    orchestrator_model: <string>
+    generator_model: <string>
+    judge_model: <string>
+    judge_strategy: <string>
 ```
 
 This is the composition contract for the future improvement-loop bundle.

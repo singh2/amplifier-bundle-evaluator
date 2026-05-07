@@ -1,37 +1,29 @@
-# ══════════════════════════════════════════════════════════════
-# evaluate.yaml — STABLE PUBLIC API for running evaluations
-# ══════════════════════════════════════════════════════════════
+# evaluator:recipes/api/evaluate.yaml — v1.1.0
 #
-# This is the STABLE PUBLIC API. External bundles call this recipe
-# to run evaluations. Do not change the input/output contract
-# without a major version bump.
+# STABLE PUBLIC API — composition contract.
+# External bundles call this recipe to run evaluations. v1.0 input/output preserved verbatim;
+# v1.1 adds optional inputs and additive output fields. v1.0 callers continue to work.
 #
-# ── INPUT CONTRACT ───────────────────────────────────────────
+# Inputs (v1.0):
+#   repo_path: required — path to target project
+#   rubric_path: optional — path to rubric.yaml (defaults to <repo_path>/eval/rubric.yaml)
+#   scenarios_path: optional — path to scenarios dir (defaults to <repo_path>/eval/scenarios)
+#   strategy: optional — one of single-judge | multi-jury | adversarial-critics
 #
-#   repo_path        (required)  Path to the repository to evaluate.
-#   rubric_path      (optional)  Override path to rubric YAML file.
-#                                Default: {repo_path}/eval/rubric.yaml
-#   scenarios_path   (optional)  Override path to scenarios directory.
-#                                Default: {repo_path}/eval/scenarios/
-#   strategy         (optional)  Evaluation strategy to use.
-#                                One of: single-judge, multi-jury, adversarial-critics
-#                                Default: read from config.yaml
+# Inputs (v1.1, additive):
+#   orchestrator_model: optional string — overrides SUT orchestrator model for this run
+#   generator_model: optional string — overrides generator model
+#   judge_model: optional string — overrides judge model (or first jury model)
+#   model_overrides: optional dict — opaque pass-through (e.g., for future axes)
+#   experiment_id: optional string — stamped onto result row
+#   variant_id: optional string — stamped onto result row
 #
-# ── OUTPUT CONTRACT ──────────────────────────────────────────
+# Output (v1.0): result.{round_number, timestamp, overall_score, verdict,
+#                       dimension_scores, scenario_results, delta_vs_previous, artifacts}
+# Output (v1.1, additive): result.{experiment_id, variant_id,
+#                                  config.{orchestrator_model, generator_model, judge_model, judge_strategy}}
 #
-#   Returns JSON with the following structure:
-#   {
-#     "round_number":      integer,
-#     "timestamp":         ISO-8601 string,
-#     "overall_score":     float (1.0-5.0),
-#     "verdict":           "PASS" | "MARGINAL" | "FAIL",
-#     "dimension_scores":  { "<key>": { "score": float, "justification": string } },
-#     "scenario_results":  [ { "scenario_id": string, "score": float, "verdict": string } ],
-#     "delta_vs_previous": { "overall": float, "dimensions": { "<key>": float } } | null,
-#     "artifacts":         { "results_path": string, "dashboard_path": string }
-#   }
-#
-# ── COMPOSITION EXAMPLE ──────────────────────────────────────
+# ── COMPOSITION EXAMPLE ───────────────────────────────────────────────────────
 #
 #   An improvement-loop bundle can compose with this API:
 #
@@ -49,28 +41,35 @@
 #         The evaluation returned verdict: {{eval_result.verdict}}
 #         with overall score: {{eval_result.overall_score}}.
 #         Decide whether to continue improving or stop.
-#
-# ══════════════════════════════════════════════════════════════
+# ─────────────────────────────────────────────────────────────────────────────
 
 name: evaluate
 description: Stable facade for running evaluations — the public API for external callers
-version: "1.0.0"
+version: "1.1.0"
 author: Evaluator Bundle
 tags: [evaluation, api, facade, composition]
 
-context:
-  repo_path:
-    description: Path to the repository to evaluate
+inputs:
+  - name: repo_path
     required: true
-  rubric_path:
-    description: "Override path to rubric YAML file (default: {repo_path}/eval/rubric.yaml)"
-    default: ""
-  scenarios_path:
-    description: "Override path to scenarios directory (default: {repo_path}/eval/scenarios/)"
-    default: ""
-  strategy:
-    description: Evaluation strategy override (single-judge, multi-jury, adversarial-critics)
-    default: ""
+  - name: rubric_path
+    required: false
+  - name: scenarios_path
+    required: false
+  - name: strategy
+    required: false
+  - name: orchestrator_model
+    required: false
+  - name: generator_model
+    required: false
+  - name: judge_model
+    required: false
+  - name: model_overrides
+    required: false
+  - name: experiment_id
+    required: false
+  - name: variant_id
+    required: false
 
 stages:
   - name: evaluate
@@ -81,12 +80,21 @@ stages:
           Resolve effective paths for rubric, config, and scenarios.
           Verify all required files exist. Read rubric and config content.
           Determine the next round number from existing results.
+          Carry through any v1.1 model overrides and experiment ids so they are
+          available downstream — the resolved config records the source of every
+          model value (variant cell → manifest baseline → config default_models).
         delegate_to: evaluator:repo-scanner
         inputs:
           repo_path: "{{repo_path}}"
           rubric_path: "{{rubric_path}}"
           scenarios_path: "{{scenarios_path}}"
           strategy: "{{strategy}}"
+          orchestrator_model: "{{orchestrator_model}}"
+          generator_model: "{{generator_model}}"
+          judge_model: "{{judge_model}}"
+          model_overrides: "{{model_overrides}}"
+          experiment_id: "{{experiment_id}}"
+          variant_id: "{{variant_id}}"
         parse_json: true
         output: resolved_config
 
@@ -94,9 +102,15 @@ stages:
         description: >
           Run the full evaluation pipeline using the resolved configuration.
           Evaluate all scenarios against the rubric using the selected strategy.
+          v1.1: when orchestrator_model / generator_model / judge_model are
+          present, they override the resolved defaults for this run only.
         delegate_to: evaluator:judge
         inputs:
           resolved_config: "{{resolved_config}}"
+          orchestrator_model: "{{orchestrator_model}}"
+          generator_model: "{{generator_model}}"
+          judge_model: "{{judge_model}}"
+          model_overrides: "{{model_overrides}}"
         output: evaluation_results
 
       - name: write-and-return
@@ -104,9 +118,16 @@ stages:
           Write round results and artifacts to disk. Update the scorecard
           and regenerate the dashboard. Return the structured facade output
           matching the output contract documented in this file's header.
+          v1.1: stamp experiment_id, variant_id, and the resolved model triple
+          onto every result row and onto the facade's `result.config` block.
         delegate_to: evaluator:reporter
         inputs:
           resolved_config: "{{resolved_config}}"
           evaluation_results: "{{evaluation_results}}"
           repo_path: "{{repo_path}}"
+          experiment_id: "{{experiment_id}}"
+          variant_id: "{{variant_id}}"
+          orchestrator_model: "{{orchestrator_model}}"
+          generator_model: "{{generator_model}}"
+          judge_model: "{{judge_model}}"
         output: facade_result

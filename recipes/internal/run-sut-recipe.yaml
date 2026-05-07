@@ -1,0 +1,55 @@
+# evaluator:recipes/internal/run-sut-recipe.yaml
+#
+# Internal sub-recipe — invoked by run-evals.yaml's run-sut step when the
+# system_under_test.type is `recipe`. NOT a stable surface; do not call directly.
+
+inputs:
+  - name: scenario
+    required: true
+  - name: scenario_path
+    required: true
+  - name: sut_recipe_path
+    required: true
+  - name: sut_inputs
+    required: false
+  - name: output_dir
+    required: true
+  - name: orchestrator_model
+    required: false
+
+stages:
+  - name: run-sut-recipe
+    steps:
+      - id: invoke-sut
+        delegate_to: foundation:modular-builder
+        inputs:
+          scenario: "{{scenario}}"
+          sut_recipe_path: "{{sut_recipe_path}}"
+          output_dir: "{{output_dir}}"
+          orchestrator_model_override: "{{orchestrator_model}}"
+        prompt: |
+          You are dispatching a system-under-test recipe defined by the user.
+
+          Use the `recipes` tool with operation=execute to run:
+            recipe_path: {{sut_recipe_path}}
+            context: merge of {{sut_inputs}} and {scenario: {{scenario}}}
+
+          If `orchestrator_model_override` is provided and non-empty, include it
+          in the context as `orchestrator_model`.
+
+          Capture:
+            - The full prompt text passed to the SUT (look for the recipe's first
+              user-facing step and report what context was assembled)
+            - The SUT output (whatever the recipe writes to {{output_dir}} or returns)
+
+          Return JSON:
+            {
+              "sut_prompt": "<full prompt the SUT received>",
+              "output_path": "<path to SUT output>",
+              "execution_status": "ok" | "error",
+              "error_class": "<class>" | null,
+              "error_message": "<message>" | null
+            }
+
+          Do not interpret or score the output. Just capture and return.
+        output: sut_run_result

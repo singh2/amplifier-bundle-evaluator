@@ -62,11 +62,44 @@ stages:
               scenario_path: "{{scenario_path}}"
             output: current_scenario
 
-          - name: run-sut
-            description: Invoke the system under test based on config (agent/recipe/command)
+          - id: run-sut
+            if: "{{eval_config.system_under_test.type}} == 'recipe'"
+            delegate_to: evaluator:recipes/internal/run-sut-recipe
             inputs:
-              current_scenario: "{{current_scenario}}"
-              eval_config: "{{eval_config}}"
+              scenario: "{{scenario}}"
+              scenario_path: "{{scenario_path}}"
+              sut_recipe_path: "{{eval_config.system_under_test.recipe_path}}"
+              sut_inputs: "{{eval_config.system_under_test.inputs}}"
+              output_dir: "{{round_dir}}/outputs/{{scenario.id}}"
+              orchestrator_model: "{{orchestrator_model | default('')}}"
+            output: sut_output
+            on_error: continue
+
+          - id: run-sut-agent
+            if: "{{eval_config.system_under_test.type}} == 'agent'"
+            # (Stub — implemented in a future task. For now, returns ERROR with a TODO note.)
+            delegate_to: foundation:modular-builder
+            inputs:
+              scenario: "{{scenario}}"
+            prompt: |
+              type:agent SUT dispatcher not yet implemented. Return execution_status=error,
+              error_class=NOT_IMPLEMENTED, error_message="agent-type SUT dispatcher pending".
+            output: sut_output
+            on_error: continue
+
+          - id: run-sut-command
+            if: "{{eval_config.system_under_test.type}} == 'command'"
+            # (Stub — implemented in a future task. For now, returns ERROR with a TODO note
+            #  AND validates allow_command flag is true.)
+            delegate_to: foundation:modular-builder
+            inputs:
+              scenario: "{{scenario}}"
+              allow_command: "{{eval_config.system_under_test.allow_command | default(false)}}"
+            prompt: |
+              type:command SUT dispatcher not yet implemented. First validate that
+              allow_command is true; if not, return error_class=COMMAND_NOT_ALLOWED with
+              a message explaining the user must set system_under_test.allow_command: true
+              in eval/config.yaml. Otherwise return error_class=NOT_IMPLEMENTED.
             output: sut_output
             on_error: continue
 

@@ -241,3 +241,65 @@ At the stacked breakpoint, summary cards wrap to 2-per-row and charts fill full 
 - **Chart data table**: Every chart has an equivalent data table view toggled by a "View as table" button
 - **Contrast ratios**: `--text-primary` on `--bg-primary` meets WCAG AA (minimum 4.5:1). `--text-secondary` on `--bg-primary` meets WCAG AA for large text (minimum 3:1)
 - **Status colors**: All status colors (`--status-pass`, `--status-marginal`, `--status-fail`) are paired with text labels (PASS, MARGINAL, FAIL) so meaning is never conveyed by color alone
+
+---
+
+## 9. Anti-Pattern Catalog
+
+The reporter pre-flights every dashboard against this catalog. Findings are emitted at three severities: `info` (cosmetic), `warn` (should fix), `block` (halts dashboard generation). Block-severity findings are listed in the Severity column.
+
+Sources: local `no-ai-slop` skill, ui-studio aesthetic-brief, taste-skill anti-card / lila-ban rules, awesome-design-md best practices.
+
+### UI element bans
+
+| # | Pattern | Severity | Why |
+|---|---|---|---|
+| 1 | Rounded card + inner left-accent border | block | Outer curve fights inner vertical line; signature AI-dashboard slop |
+| 2 | Uniform 16px+ radius on all containers | warn | Toy-like; destroys hierarchy variation |
+| 3 | `box-shadow` on >50% of containers | block | Visual noise; obscures actual elevation hierarchy |
+| 4 | ≥2 stacked `backdrop-filter: blur()` layers | warn | Cumulative blur kills legibility |
+| 5 | Stock gradient backgrounds (purple→blue, pink→orange, teal→green) | block | The single most-trained AI-image bias; reads as default-template |
+| 6 | Heavy drop-shadows for elevation in dark theme | warn | Shadows fail on dark — use surface-color stepping |
+| 7 | Bright saturated large color fills | warn | Accents must be small (2px top-border, dot, 6-10% opacity tag) |
+| 8 | Generic 3-column equal-width feature grid | warn | Asymmetric or count≠3 |
+| 9 | Decorative blob/wave SVG illustrations | block | No information content; pure chrome |
+| 10 | Mixed icon libraries / outlined+filled mixed | warn | One library, one stroke weight, one fill style |
+| 11 | Emoji used as UI icons | block | Hard ban — Radix/Phosphor/Lucide SVG only |
+| 12 | Skeleton/spinner generic loaders | warn | Use layout-shaped skeletons or 200-300ms fade-in |
+
+### Typography bans
+
+| # | Pattern | Severity | Why |
+|---|---|---|---|
+| 13 | Inter / Roboto / system-ui as the brand voice | warn | Default fonts read as "I gave up" |
+| 14 | Serif fonts in software UI body text | warn | Banned for dashboards; use Geist/Inter + JetBrains/Geist Mono |
+| 15 | Proportional digits in tabular data | block | Numbers must use `font-feature-settings: 'tnum'` for column alignment |
+| 16 | Justified body text on narrow widths | warn | Ragged-right reads better |
+
+### Composition bans
+
+| # | Pattern | Severity | Why |
+|---|---|---|---|
+| 17 | Centered hero when DESIGN_VARIANCE > 4 | warn | Split / left-content + right-asset / asymmetric whitespace |
+| 18 | Generic card containers at high density | warn | At VISUAL_DENSITY > 7 use `divide-y` / `border-t` / negative space |
+| 19 | Saturated colors at full saturation on dark bg | warn | Vibrate; desaturate accents ~20% |
+| 20 | `h-screen` for hero sections | block | iOS Safari layout-jump; use `min-h-[100dvh]` |
+| 21 | Flex percentage math for grids | warn | Use CSS Grid |
+| 22 | Predictable section order (hero → 3-col → testimonials → 3-tier pricing → CTA) | warn | Order by user narrative |
+
+### Copy bans
+
+| # | Pattern | Severity | Why |
+|---|---|---|---|
+| 23 | Generic CTAs ("Get Started", "Learn More", "Try It Free") | block | Action+outcome required ("View 12 scenarios", "Download scores.json") |
+| 24 | Buzzwords ("seamless", "powerful", "supercharge", "next-gen") | warn | Specific measurable claims only |
+
+### Pre-flight workflow
+
+The reporter agent's pre-flight (Task 37) runs these 24 checks against the planned dashboard.html before emitting it. For each `block`-severity finding, the reporter:
+
+1. Writes findings to `<round_dir>/dashboard-preflight.json` with line/element context
+2. Emits a stub `dashboard.html` containing only the findings list (no false dashboard)
+3. Surfaces a clear next-step message: "Fix the X block-severity findings, then re-run."
+
+`warn` and `info` findings are recorded but do not halt generation.

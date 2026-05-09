@@ -83,22 +83,18 @@ This bundle solves both problems:
 
 - **Amplifier CLI** installed (`pip install amplifier-core` or `uv tool install amplifier`)
 - **At least two model providers** with API keys (the framework requires *cross-vendor* judging — judge family must differ from generator family; see [Methodology](#methodology))
-- **GitHub access** to `singh2/amplifier-bundle-evaluator` (this repo is private — clone with SSH or a PAT)
-
 ### Install the bundle
 
 **Option A — Add as a remote bundle (production use):**
 
 ```bash
-amplifier bundle add git+ssh://git@github.com/singh2/amplifier-bundle-evaluator.git
+amplifier bundle add git+https://github.com/singh2/amplifier-bundle-evaluator.git
 ```
-
-(or HTTPS if you've configured a PAT for it)
 
 **Option B — Add as a local bundle (development on the bundle itself):**
 
 ```bash
-git clone git@github.com:singh2/amplifier-bundle-evaluator.git ~/Development/amplifier-bundle-evaluator
+git clone https://github.com/singh2/amplifier-bundle-evaluator.git ~/Development/amplifier-bundle-evaluator
 amplifier bundle add ~/Development/amplifier-bundle-evaluator
 ```
 

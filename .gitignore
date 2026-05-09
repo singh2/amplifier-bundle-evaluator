@@ -20,3 +20,22 @@ ENV/
 # OS
 .DS_Store
 Thumbs.db
+
+# Test/lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets
+.env
+.env.*
+!.env.example
+secrets.yaml
+credentials.json
+*.pem
+*.key
+*.p12
+*.pfx

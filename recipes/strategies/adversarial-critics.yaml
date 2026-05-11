@@ -1,14 +1,19 @@
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 # adversarial-critics.yaml — Adversarial critics evaluation strategy
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 #
 # Specialized critics attack the output from different angles:
-#   - Fact-checker: verifies factual claims and accuracy
+#   - Fact-checker:        verifies factual claims and accuracy
 #   - Consistency-auditor: checks internal consistency
-#   - Quality-assessor: evaluates overall quality standards
+#   - Quality-assessor:    evaluates overall quality standards
 #
 # Findings are synthesized into rubric-aligned scores.
-# ──────────────────────────────────────────────────────────────
+#
+# NOTE (Phase 4): real fan-out across separate critic agents is not yet
+# wired. This recipe currently delegates to a single judge agent that
+# adopts each critic role in turn. The shape of inputs/outputs is stable
+# so the fan-out can land without breaking callers.
+# ─────────────────────────────────────────────────────────────────────
 
 name: adversarial-critics-strategy
 description: >
@@ -20,54 +25,46 @@ author: Evaluator Bundle
 tags: [evaluation, judge, strategy, adversarial, critics]
 
 context:
-  rubric:
-    description: The evaluation rubric (YAML content or path)
-    required: true
-  scenario:
-    description: The scenario being evaluated
-    required: true
-  sut_output:
-    description: The system-under-test output to judge
-    required: true
-  critic_config:
-    description: Configuration for critic roles and their focus areas
-    required: true
+  rubric: ""          # required — the evaluation rubric (YAML content or path)
+  scenario: ""        # required — the scenario being evaluated
+  sut_output: ""      # required — the system-under-test output to judge
+  critic_config: ""   # required — config for critic roles and their focus areas
 
 stages:
   - name: adversarial-evaluation
     description: Run adversarial critics and synthesize findings into scores
     steps:
-      - name: run-critics
-        description: >
-          Each critic role actively looks for weaknesses in the output,
-          then findings are synthesized into rubric-aligned scores.
-        delegate_to: evaluator:judge
-        inputs:
-          rubric: "{{rubric}}"
-          scenario: "{{scenario}}"
-          sut_output: "{{sut_output}}"
-          critic_config: "{{critic_config}}"
-        prompt: >
-          Adopt each of the following critic roles and actively find weaknesses:
+      - id: run-critics
+        agent: evaluator:judge
+        output: adversarial_result
+        timeout: 1800
+        prompt: |
+          Adopt each of the following critic roles and actively find
+          weaknesses:
 
           **Fact-Checker**: Verify every factual claim in the output. Flag
           unsupported assertions, incorrect statements, and misleading
           implications. Rate severity: critical / major / minor.
 
-          **Consistency-Auditor**: Check for internal contradictions, logical
-          gaps, and inconsistencies between different parts of the output.
-          Rate severity: critical / major / minor.
+          **Consistency-Auditor**: Check for internal contradictions,
+          logical gaps, and inconsistencies between different parts of the
+          output. Rate severity: critical / major / minor.
 
           **Quality-Assessor**: Evaluate completeness, clarity, organization,
           and adherence to the scenario requirements. Flag missing elements
           and quality shortfalls. Rate severity: critical / major / minor.
 
           After all critics have reported:
-          - Synthesize findings into rubric-aligned dimension scores (1-5)
-          - Weight critical findings heavily in score determination
-          - Provide justification linking critic findings to each score
+            - Synthesize findings into rubric-aligned dimension scores (1-5).
+            - Weight critical findings heavily in score determination.
+            - Provide justification linking critic findings to each score.
 
           Return structured JSON with:
-          - "critic_findings": findings from each critic role with severity
-          - "synthesis": rubric-aligned scores with justification from findings
-        output: adversarial_result
+            - "critic_findings": findings from each critic role with severity
+            - "synthesis":       rubric-aligned scores with justification
+
+          Inputs available in this step:
+          - rubric: {{rubric}}
+          - scenario: {{scenario}}
+          - sut_output: {{sut_output}}
+          - critic_config: {{critic_config}}

@@ -1,10 +1,15 @@
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 # multi-jury.yaml — Multi-model jury evaluation strategy
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 #
 # 3-5 models score independently, then results are aggregated.
 # High-variance dimensions are flagged for human review.
-# ──────────────────────────────────────────────────────────────
+#
+# NOTE (Phase 4): real fan-out across multiple jury members is not yet
+# wired. This recipe currently delegates to a single judge agent that is
+# instructed to simulate jury behavior. The shape of inputs/outputs is
+# stable so the fan-out can land without breaking callers.
+# ─────────────────────────────────────────────────────────────────────
 
 name: multi-jury-strategy
 description: >
@@ -16,51 +21,40 @@ author: Evaluator Bundle
 tags: [evaluation, judge, strategy, jury, multi-model]
 
 context:
-  rubric:
-    description: The evaluation rubric (YAML content or path)
-    required: true
-  scenario:
-    description: The scenario being evaluated
-    required: true
-  sut_output:
-    description: The system-under-test output to judge
-    required: true
-  jury_models:
-    description: Comma-separated list of models to use as jury members
-    required: true
-  aggregation:
-    description: Aggregation method (majority_vote, mean, median, trimmed_mean)
-    default: "majority_vote"
+  rubric: ""           # required — the evaluation rubric (YAML content or path)
+  scenario: ""         # required — the scenario being evaluated
+  sut_output: ""       # required — the system-under-test output to judge
+  jury_models: ""      # required — comma-separated list of jury models
+  aggregation: "majority_vote"  # optional: majority_vote | mean | median | trimmed_mean
 
 stages:
   - name: jury-evaluation
     description: Run multi-model jury scoring and aggregate results
     steps:
-      - name: jury-scoring
-        description: >
-          Each jury member model scores all dimensions independently.
-          Results are aggregated and high-variance dimensions flagged.
-        delegate_to: evaluator:judge
-        inputs:
-          rubric: "{{rubric}}"
-          scenario: "{{scenario}}"
-          sut_output: "{{sut_output}}"
-          jury_models: "{{jury_models}}"
-          aggregation: "{{aggregation}}"
-        prompt: >
+      - id: jury-scoring
+        agent: evaluator:judge
+        output: jury_result
+        timeout: 1800
+        prompt: |
           Evaluate as a multi-model jury. For each jury member model:
-
-          1. Score every rubric dimension independently
-          2. Use justification-before-score ordering for each dimension
-          3. Provide specific evidence from the output
+            1. Score every rubric dimension independently.
+            2. Use justification-before-score ordering for each dimension.
+            3. Provide specific evidence from the output.
 
           After all jury members have scored:
-          - Aggregate scores using the {{aggregation}} method
-          - Flag any dimension where jury members disagree by more than 1 point
-          - Note the spread and possible reasons for disagreement
+            - Aggregate scores using the {{aggregation}} method.
+            - Flag any dimension where jury members disagree by more than
+              1 point.
+            - Note the spread and possible reasons for disagreement.
 
           Return structured JSON with:
-          - "aggregated": overall aggregated scores and verdict
-          - "jury_members": individual scores from each model
-          - "disagreements": dimensions with high variance and analysis
-        output: jury_result
+            - "aggregated":   overall aggregated scores and verdict
+            - "jury_members": individual scores from each model
+            - "disagreements": dimensions with high variance and analysis
+
+          Inputs available in this step:
+          - rubric: {{rubric}}
+          - scenario: {{scenario}}
+          - sut_output: {{sut_output}}
+          - jury_models: {{jury_models}}
+          - aggregation: {{aggregation}}

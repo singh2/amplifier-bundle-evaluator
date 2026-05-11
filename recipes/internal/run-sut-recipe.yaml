@@ -3,30 +3,28 @@
 # Internal sub-recipe — invoked by run-evals.yaml's run-sut step when the
 # system_under_test.type is `recipe`. NOT a stable surface; do not call directly.
 
-inputs:
-  - name: scenario
-    required: true
-  - name: scenario_path
-    required: true
-  - name: sut_recipe_path
-    required: true
-  - name: sut_inputs
-    required: false
-  - name: output_dir
-    required: true
-  - name: orchestrator_model
-    required: false
+name: run-sut-recipe
+description: >
+  Internal SUT dispatcher for type:recipe — invokes the user's SUT recipe
+  with the scenario context and captures the prompt + output. Not a public
+  composition surface; called only from recipes/run-evals.yaml's run-sut
+  foreach step.
+version: "1.1.0"
+author: Evaluator Bundle
+tags: [evaluation, internal, sut, dispatcher]
 
+context:
+  scenario: ''  # required
+  scenario_path: '' # required
+  sut_recipe_path: '' # required
+  sut_inputs: '' # optional, default ''
+  output_dir: '' # required
+  orchestrator_model: '' # optional, default ''
 stages:
   - name: run-sut-recipe
     steps:
       - id: invoke-sut
-        delegate_to: foundation:modular-builder
-        inputs:
-          scenario: "{{scenario}}"
-          sut_recipe_path: "{{sut_recipe_path}}"
-          output_dir: "{{output_dir}}"
-          orchestrator_model_override: "{{orchestrator_model}}"
+        agent: foundation:modular-builder
         prompt: |
           You are dispatching a system-under-test recipe defined by the user.
 
@@ -52,4 +50,10 @@ stages:
             }
 
           Do not interpret or score the output. Just capture and return.
+
+          Inputs available in this step:
+          - scenario: {{scenario}}
+          - sut_recipe_path: {{sut_recipe_path}}
+          - output_dir: {{output_dir}}
+          - orchestrator_model_override: {{orchestrator_model}}
         output: sut_run_result

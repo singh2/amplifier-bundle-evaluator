@@ -1,10 +1,10 @@
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 # single-judge.yaml — Single model evaluation strategy
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 #
 # A single LLM scores all rubric dimensions with
 # justification-before-score ordering to reduce anchoring bias.
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────
 
 name: single-judge-strategy
 description: Single model evaluation with justification-before-score
@@ -13,47 +13,41 @@ author: Evaluator Bundle
 tags: [evaluation, judge, strategy, single]
 
 context:
-  rubric:
-    description: The evaluation rubric (YAML content or path)
-    required: true
-  scenario:
-    description: The scenario being evaluated
-    required: true
-  sut_output:
-    description: The system-under-test output to judge
-    required: true
-  judge_model:
-    description: Model to use for judging
-    default: "gpt-4o"
+  rubric: ""           # required — the evaluation rubric (YAML content or path)
+  scenario: ""         # required — the scenario being evaluated
+  sut_output: ""       # required — the system-under-test output to judge
+  judge_model: "gpt-4o"  # optional — model to use for judging
 
 stages:
   - name: judge
     description: Score all rubric dimensions with a single model
     steps:
-      - name: score-all-dimensions
-        description: >
-          Evaluate the SUT output against every rubric dimension independently.
-          Use justification-before-score ordering: write the reasoning and
-          evidence first, then assign the numeric score.
-        delegate_to: evaluator:judge
-        inputs:
-          rubric: "{{rubric}}"
-          scenario: "{{scenario}}"
-          sut_output: "{{sut_output}}"
-          judge_model: "{{judge_model}}"
-        prompt: >
+      - id: score-all-dimensions
+        agent: evaluator:judge
+        output: evaluation_result
+        timeout: 1800
+        prompt: |
           Score each rubric dimension independently. For every dimension:
+            1. State the dimension name and weight.
+            2. Identify specific evidence (positive and negative) in the output.
+            3. Write your justification explaining the assessment.
+            4. THEN assign the numeric score (1-5).
 
-          1. State the dimension name and weight
-          2. Identify specific evidence (positive and negative) in the output
-          3. Write your justification explaining the assessment
-          4. THEN assign the numeric score (1-5)
-
-          Return structured JSON with dimension_scores, overall_score, and verdict.
+          Return structured JSON with dimension_scores, overall_score, and
+          verdict.
 
           BIAS REMINDERS:
-          - Length does NOT equal quality — a concise correct answer beats a verbose wrong one
-          - Citations do NOT equal accuracy — verify claims against actual content
-          - Do NOT anchor across dimensions — score each dimension on its own merits
-          - Confidence must reflect actual evidence strength, not output polish
-        output: evaluation_result
+            - Length does NOT equal quality — a concise correct answer beats a
+              verbose wrong one.
+            - Citations do NOT equal accuracy — verify claims against actual
+              content.
+            - Do NOT anchor across dimensions — score each dimension on its
+              own merits.
+            - Confidence must reflect actual evidence strength, not output
+              polish.
+
+          Inputs available in this step:
+          - rubric: {{rubric}}
+          - scenario: {{scenario}}
+          - sut_output: {{sut_output}}
+          - judge_model: {{judge_model}}

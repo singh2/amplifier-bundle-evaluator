@@ -36,8 +36,9 @@ class TestOutputSchemasSections:
         assert "## Config File Format" in content
 
     def test_round_results_format_section(self):
+        # Renamed in v1.1 doc refactor: was "Round Results Format", now "Round Results YAML"
         content = _read()
-        assert "## Round Results Format" in content
+        assert "## Round Results YAML" in content
 
     def test_scorecard_csv_format_section(self):
         content = _read()
@@ -48,8 +49,9 @@ class TestOutputSchemasSections:
         assert "## Judge Output Contract" in content
 
     def test_facade_recipe_output_section(self):
+        # Renamed in v1.1 doc refactor: was "Facade Recipe Output Contract", now "Facade Output JSON"
         content = _read()
-        assert "## Facade Recipe Output Contract" in content
+        assert "## Facade Output JSON" in content
 
 
 class TestOutputSchemasContent:
@@ -69,8 +71,11 @@ class TestOutputSchemasContent:
         assert "jury:" in content
 
     def test_round_results_has_verdict(self):
+        # v1.1 doc moved verdicts into JSON shape ("verdict": "PASS") and YAML
+        # placeholder syntax (verdict: <pass | marginal | fail | ERROR>).
+        # Either form is acceptable evidence the verdict field is documented.
         content = _read()
-        assert 'verdict: "PASS"' in content
+        assert ('"verdict": "PASS"' in content) or ("verdict:" in content)
 
     def test_scorecard_csv_has_dim_prefix(self):
         content = _read()

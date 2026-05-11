@@ -248,10 +248,13 @@ result:
   verdict: <string>
   dimension_scores: { ... }
   scenario_results: [ ... ]
-  delta_vs_previous: { ... }
+  delta_vs_previous:
+    overall: <float>
+    dimensions: { <key>: <float>, ... }
   artifacts:
     results_path: <path>
     dashboard_path: <path>
+    scorecard_path: <path>           # v1.1 — also exposed
   # v1.1 additions
   experiment_id: <string | null>
   variant_id: <string | null>
@@ -263,3 +266,9 @@ result:
 ```
 
 This is the composition contract for the future improvement-loop bundle.
+
+### Implementation
+
+The facade is a thin wrapper over `recipes/run-evals.yaml`. There is exactly **one** canonical evaluation pipeline; the facade adds the v1.1 surface (model-override priority chain, experiment metadata stamping, structured output assembly) and delegates the foreach scenario loop to `run-evals.yaml` via `type: recipe`. A regression here — i.e. the facade simulating the pipeline with a single-agent prompt — is guarded by `tests/test_facade_contract.py::test_facade_calls_run_evals_via_type_recipe`.
+
+When the project's `eval/` tree is missing, the facade fails fast with `error_class: "EVAL_NOT_DEFINED"` and a `error_message` instructing the caller to run `evaluator:recipes/define-evals.yaml`. This is also enforced at the inner pipeline level by `recipes/run-evals.yaml`'s `load-config` step.

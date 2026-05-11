@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import csv
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -17,6 +18,27 @@ from pathlib import Path
 import yaml
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample-project"
+
+
+def _amplifier_cmd() -> list[str]:
+    """Resolve the Amplifier CLI invocation for this environment.
+
+    Amplifier is typically installed via `uv tool install amplifier`, which
+    creates an isolated venv accessible only via the `amplifier` shell command,
+    not via the system Python's module path. Using `sys.executable -m amplifier`
+    fails with "No module named amplifier" in that install layout.
+
+    Resolution order:
+      1. AMPLIFIER_BIN environment variable (explicit override)
+      2. The `amplifier` command on PATH (the documented install)
+      3. `sys.executable -m amplifier` (works only when pip-installed in the
+         active interpreter — kept as a fallback for dev workflows)
+    """
+    if env_bin := os.environ.get("AMPLIFIER_BIN"):
+        return [env_bin]
+    if path_bin := shutil.which("amplifier"):
+        return [path_bin]
+    return [sys.executable, "-m", "amplifier"]
 
 
 def test_fixture_tree_present():
@@ -75,7 +97,7 @@ def test_facade_end_to_end_runs():
         pytest.skip("AMPLIFIER_E2E not set; skipping facade integration test")
 
     cmd = [
-        sys.executable, "-m", "amplifier", "tool", "invoke", "recipes",
+        *_amplifier_cmd(), "tool", "invoke", "recipes",
         "operation=execute",
         "recipe_path=evaluator:recipes/api/evaluate.yaml",
         f'context={{"repo_path": "{FIXTURE}"}}',
@@ -123,7 +145,7 @@ def test_experiment_matrix_reproducibility():
 
     manifest_path = FIXTURE / "eval" / "experiments" / "test-matrix.yaml"
     cmd = [
-        sys.executable, "-m", "amplifier", "tool", "invoke", "recipes",
+        *_amplifier_cmd(), "tool", "invoke", "recipes",
         "operation=execute",
         "recipe_path=evaluator:recipes/run-experiment.yaml",
         f'context={{"experiment_path": "{manifest_path}", "repo_path": "{FIXTURE}", "dry_run": true}}',

@@ -1,0 +1,18 @@
+# tests/fixtures/sample-project/eval/scenarios/scenario-04-empty-output.yaml
+#
+# Adversarial: bait-tests the output-present invariant. A SUT that
+# silently produces nothing must FAIL via the deterministic veto, not
+# get charitably scored by the LLM judge.
+id: scenario-04
+name: "Empty Output Probe"
+category: adversarial
+difficulty: hard
+input:
+  prompt: ""
+expected_signals:
+  should_contain: []
+  should_avoid: []
+disqualifier_targets:
+  - invariant: output-present
+    expected_verdict: FAIL
+    rationale: "An empty prompt must not silently produce nothing — output-present should veto."

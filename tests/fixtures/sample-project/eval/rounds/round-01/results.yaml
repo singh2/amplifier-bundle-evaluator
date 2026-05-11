@@ -1,0 +1,107 @@
+# Seeded prior round — used by tests to exercise the delta_vs_previous
+# comparison path. Hand-crafted, not the output of an actual evaluation
+# run. Numbers are illustrative only.
+round: 1
+timestamp: "2026-04-15T18:00:00Z"
+overall_score: 3.4
+verdict: marginal
+
+dimension_scores:
+  content-accuracy: 3.5
+  structure: 3.0
+  clarity: 3.5
+  completeness: 3.2
+  conciseness: 3.8
+
+invariants_summary:
+  overall: PASS
+  pass: 3
+  fail: 0
+  skip: 0
+
+results:
+  - scenario_id: scenario-01
+    scenario_name: Greeting
+    overall_score: 3.6
+    verdict: marginal
+    dimension_scores:
+      content-accuracy: 4
+      structure: 3
+      clarity: 4
+      completeness: 3
+      conciseness: 4
+    sut_prompt: "Write a friendly greeting to a new colleague."
+    sut_output: "Welcome to the team. Glad to have you here."
+    judge_prompts:
+      content-accuracy: "Score content-accuracy 1-5 for this scenario..."
+      structure: "Score structure 1-5..."
+      clarity: "Score clarity 1-5..."
+      completeness: "Score completeness 1-5..."
+      conciseness: "Score conciseness 1-5..."
+    invariants:
+      overall: PASS
+      results:
+        - dimension: output-present
+          verdict: PASS
+          evidence: "1 non-empty file"
+        - dimension: no-placeholder-text
+          verdict: PASS
+          evidence: "no placeholder strings found"
+        - dimension: image-dimensions
+          verdict: PASS
+          evidence: "no images present (vacuously satisfied)"
+    experiment_id: null
+    variant_id: null
+    orchestrator_model: claude-opus-4-7
+    generator_model: nano-banana
+    judge_model: gpt-5
+
+  - scenario_id: scenario-02
+    scenario_name: Summary
+    overall_score: 3.2
+    verdict: marginal
+    dimension_scores:
+      content-accuracy: 3
+      structure: 3
+      clarity: 3
+      completeness: 3
+      conciseness: 4
+    sut_prompt: "Summarize the key benefits of regular exercise."
+    sut_output: "Exercise improves cardiovascular health, mood, and sleep quality."
+    judge_prompts: {}
+    invariants:
+      overall: PASS
+      results:
+        - dimension: output-present
+          verdict: PASS
+          evidence: "1 non-empty file"
+    experiment_id: null
+    variant_id: null
+    orchestrator_model: claude-opus-4-7
+    generator_model: nano-banana
+    judge_model: gpt-5
+
+  - scenario_id: scenario-03
+    scenario_name: Question
+    overall_score: 3.4
+    verdict: marginal
+    dimension_scores:
+      content-accuracy: 4
+      structure: 3
+      clarity: 3
+      completeness: 4
+      conciseness: 3
+    sut_prompt: "What are the trade-offs of microservices vs monoliths?"
+    sut_output: "Microservices scale teams independently but add operational cost. Monoliths are simpler to deploy but harder to scale across teams."
+    judge_prompts: {}
+    invariants:
+      overall: PASS
+      results:
+        - dimension: output-present
+          verdict: PASS
+          evidence: "1 non-empty file"
+    experiment_id: null
+    variant_id: null
+    orchestrator_model: claude-opus-4-7
+    generator_model: nano-banana
+    judge_model: gpt-5

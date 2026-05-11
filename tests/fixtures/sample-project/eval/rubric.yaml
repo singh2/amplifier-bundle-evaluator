@@ -1,26 +1,69 @@
 name: Sample Project Rubric
-version: 0.1.0
+version: 0.2.0
 
+# ─────────────────────────────────────────────────────────────────────
+# Tier 1 — hard invariants (binary, deterministic, with veto)
+#
+# Each entry maps to a check function in eval/checks/invariants.py.
+# Any FAIL here vetoes the overall verdict regardless of Tier 2 scores.
+# ─────────────────────────────────────────────────────────────────────
+invariants:
+  - key: output-present
+    judge: deterministic
+    check: check_output_present
+    pass_criteria: At least one non-empty file under the artifacts root.
+    fail_criteria: No files, or all files are empty.
+
+  - key: no-placeholder-text
+    judge: deterministic
+    check: check_no_placeholder_text
+    pass_criteria: No occurrences of "lorem ipsum", "TODO", "FIXME", or "<placeholder>".
+    fail_criteria: Any of those literal strings appear in any output file.
+
+  - key: image-dimensions
+    judge: deterministic
+    check: check_image_dimensions
+    pass_criteria: All PNGs are exactly 1536x864 (vacuously PASS if no images).
+    fail_criteria: Any PNG has a different size.
+    skip_when: Pillow is not installed.
+
+# ─────────────────────────────────────────────────────────────────────
+# Tier 2 — scaled quality dimensions (1–5), judged by LLM
+#
+# Weights sum to 100. Each dimension declares its judge role hint and
+# any disqualifiers that cap the achievable score.
+# ─────────────────────────────────────────────────────────────────────
 dimensions:
   - name: Content Accuracy
     key: content-accuracy
     weight: 30
+    judge: editorial-reasoner
     levels:
       5: "Output addresses the prompt fully and accurately."
       3: "Partial coverage or one factual error."
       1: "Off-topic or fundamentally wrong."
+    disqualifiers:
+      - id: factual-error-uncorrected
+        rule: "cannot score above 2 if any factual claim is demonstrably wrong"
+      - id: prompt-not-addressed
+        rule: "cannot score above 1 if the output ignores the scenario prompt"
 
   - name: Structure
     key: structure
     weight: 20
+    judge: editorial-reasoner
     levels:
       5: "Clear introduction, body, conclusion structure."
       3: "Some structure but inconsistent."
       1: "No discernible structure."
+    disqualifiers:
+      - id: structureless-wall-of-text
+        rule: "cannot score above 2 if the entire output is one undifferentiated paragraph"
 
   - name: Clarity
     key: clarity
     weight: 20
+    judge: editorial-reasoner
     levels:
       5: "Every sentence reads cleanly; no ambiguity."
       3: "Most readable with occasional ambiguity."
@@ -29,20 +72,33 @@ dimensions:
   - name: Completeness
     key: completeness
     weight: 15
+    judge: editorial-reasoner
     levels:
       5: "All required sections present and developed."
       3: "Most sections present but underdeveloped."
       1: "Major sections missing."
+    disqualifiers:
+      - id: missing-required-section
+        rule: "cannot score above 3 if any scenario-required signal is absent"
 
   - name: Conciseness
     key: conciseness
     weight: 15
+    judge: editorial-reasoner
     levels:
       5: "No filler; every sentence earns its place."
       3: "Some filler; could be tighter."
       1: "Pervasive padding or repetition."
 
+# ─────────────────────────────────────────────────────────────────────
+# Verdict thresholds + veto rule
+#
+# (Verdict block kept in the v1.0 schema shape; tests assert on these
+# exact keys. The v1.1 pass_at/fail_below/excellent_at evolution is a
+# separate concern out of scope for this fixture.)
+# ─────────────────────────────────────────────────────────────────────
 verdict:
   pass: 4.0
   marginal: 3.0
   fail_if_any_below: 2.0
+  veto_rule: "Any Tier 1 invariant returning FAIL forces overall verdict to FAIL regardless of Tier 2 scores."

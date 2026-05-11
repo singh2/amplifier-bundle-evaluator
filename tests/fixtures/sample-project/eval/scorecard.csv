@@ -1,0 +1,4 @@
+round,timestamp,scenario_id,verdict,overall_score,dim_content_accuracy,dim_structure,dim_clarity,dim_completeness,dim_conciseness,invariants_overall,experiment_id,variant_id,orchestrator_model,generator_model,judge_model
+1,2026-04-15T18:00:00Z,scenario-01,marginal,3.6,4,3,4,3,4,PASS,,,claude-opus-4-7,nano-banana,gpt-5
+1,2026-04-15T18:00:00Z,scenario-02,marginal,3.2,3,3,3,3,4,PASS,,,claude-opus-4-7,nano-banana,gpt-5
+1,2026-04-15T18:00:00Z,scenario-03,marginal,3.4,4,3,3,4,3,PASS,,,claude-opus-4-7,nano-banana,gpt-5

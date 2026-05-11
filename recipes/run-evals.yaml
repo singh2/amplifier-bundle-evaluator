@@ -1,28 +1,35 @@
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────
 # run-evals.yaml — Execute evaluations across all scenarios
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────
 #
 # Usage:
-#   Execute evaluator:recipes/run-evals.yaml with project_path='.' strategy_override=''
+#   amplifier tool invoke -B evaluator recipes operation=execute \
+#     recipe_path=@evaluator:recipes/run-evals.yaml \
+#     context='{"project_path": "."}'
 #
-# Prerequisites:
-#   - eval/rubric.yaml must exist (created by define-evals)
-#   - eval/config.yaml must exist (created by define-evals)
-#   - eval/scenarios/ must contain scenario YAML files
+# Prerequisites (created by define-evals.yaml):
+#   - eval/rubric.yaml         (the rubric)
+#   - eval/config.yaml         (judge roster, execution policy)
+#   - eval/scenarios/*.yaml    (one per scenario)
+#   - eval/checks/invariants.py (the deterministic runner)
 #
 # This recipe runs a single evaluation round:
-#   1. Loads config, rubric, and scenario list
-#   2. Iterates over each scenario (foreach loop)
-#   3. Writes round results and updates the dashboard
+#   1. Load config, rubric, and scenario list
+#   2. For each scenario: run the SUT, then judge the output (incl. invariants)
+#   3. Write round results to eval/rounds/round-NN/, append a row to scorecard,
+#      and regenerate dashboard.html
 #
 # No approval gate — runs to completion automatically.
-# ──────────────────────────────────────────────────────────────
+# Heavy agent steps carry timeout: 1800 (30 min) so real evaluation runs don't
+# hit the 600s default while a judge is composing a long structured verdict.
+# ─────────────────────────────────────────────────────────────────────────
 
 name: run-evals
 description: >
   Execute evaluations across all scenarios — loads config, runs the system
-  under test for each scenario, judges outputs, and writes results.
-version: "1.0.0"
+  under test for each scenario, judges outputs against the rubric (including
+  the deterministic invariants runner), and writes round results.
+version: "1.1.0"
 author: Evaluator Bundle
 tags: [evaluation, scoring, judge, dashboard, foreach]
 
@@ -31,7 +38,44 @@ context:
     description: Path to the project to evaluate
     default: "."
   strategy_override:
-    description: Override the evaluation strategy from config (single-judge, multi-jury, adversarial-critics)
+    description: >
+      Override the evaluation strategy from config (single-judge, multi-jury,
+      adversarial-critics, jury). Empty string = use config.
+    default: ""
+  orchestrator_model:
+    description: >
+      Override the SUT orchestrator model (per-cell override for experiment
+      runs). Empty string = use config.
+    default: ""
+  # ── v1.1 additive fields ───────────────────────────────────────────────
+  # These are populated when run-evals is called by recipes/api/evaluate.yaml
+  # (the stable facade) or recipes/run-experiment.yaml (the matrix runner).
+  # Direct callers (v1.0 and end-user invocations) leave them empty and the
+  # behavior is unchanged.
+  generator_model:
+    description: >
+      Override the generator model (the model that produces the artifact
+      under evaluation). Empty string = use config.default_models.
+    default: ""
+  judge_model:
+    description: >
+      Override the judge model (the model that scores). Empty string = use
+      config.judge.model or config.default_models.judge_model.
+    default: ""
+  model_overrides:
+    description: >
+      Opaque pass-through for future model axes. Carried onto every result
+      row but not interpreted by run-evals itself. Empty string = none.
+    default: ""
+  experiment_id:
+    description: >
+      Stamp every result row with this experiment id. Empty string = standalone
+      run (not part of an experiment matrix).
+    default: ""
+  variant_id:
+    description: >
+      Stamp every result row with this variant id. Empty string = standalone
+      run.
     default: ""
 
 stages:
@@ -40,89 +84,248 @@ stages:
     approval:
       required: false
     steps:
-      - name: load-config
-        description: >
-          Read rubric.yaml, config.yaml, list scenario files, and determine
-          the next round number for this evaluation run.
-        delegate_to: evaluator:repo-scanner
-        inputs:
-          project_path: "{{project_path}}"
-          strategy_override: "{{strategy_override}}"
+      - id: load-config
+        agent: evaluator:repo-scanner
         parse_json: true
         output: eval_config
+        timeout: 1800
+        prompt: |
+          Read rubric.yaml, config.yaml, and the scenarios list from
+          {{project_path}}/eval/. Determine the next round number (one greater
+          than the highest existing round-NN/ directory under eval/rounds/, or
+          1 if none exist).
 
-      - name: evaluate-scenarios
-        description: Iterate over each scenario, run SUT, and judge output
+          PRECONDITION: {{project_path}}/eval/rubric.yaml and
+          {{project_path}}/eval/config.yaml MUST exist. If either is missing,
+          return a JSON object with `error_class: "EVAL_NOT_DEFINED"` and a
+          message instructing the user to run
+          `evaluator:recipes/define-evals.yaml` first. Do NOT attempt to
+          continue \u2014 downstream steps depend on these files.
+
+          Return a JSON object with these keys:
+            - rubric: full content of eval/rubric.yaml
+            - config: full content of eval/config.yaml
+            - scenarios: list of absolute paths to every eval/scenarios/*.yaml
+            - round_number: integer, the next round
+            - round_dir: absolute path eval/rounds/round-{round_number:02d}/
+            - strategy: the chosen strategy (config.judges, with strategy_override applied if non-empty)
+            - system_under_test: the config.system_under_test block
+            - invariants_runner: absolute path to eval/checks/invariants.py if it exists, else null
+            - resolved_models: { orchestrator_model, generator_model, judge_model }
+              \u2014 the per-call overrides if non-empty, else config defaults.
+              Carried onto every result row.
+            - experiment_id, variant_id, model_overrides: pass-through fields
+              for the facade caller (null/"" if standalone).
+
+          Inputs available in this step:
+          - project_path: {{project_path}}
+          - strategy_override: {{strategy_override}}
+          - orchestrator_model: {{orchestrator_model}}
+          - generator_model: {{generator_model}}
+          - judge_model: {{judge_model}}
+          - model_overrides: {{model_overrides}}
+          - experiment_id: {{experiment_id}}
+          - variant_id: {{variant_id}}
+
+      - id: evaluate-scenarios
         foreach: "{{eval_config.scenarios}}"
         as: scenario_path
+        collect: all_results
+        prompt: |
+          Iterate over each scenario, run SUT, and judge output.
         steps:
-          - name: read-scenario
-            description: Read the scenario YAML file
-            inputs:
-              scenario_path: "{{scenario_path}}"
+          - id: read-scenario
             output: current_scenario
+            timeout: 600
+            prompt: |
+              Read the scenario YAML at {{scenario_path}} and parse it. Return
+              the parsed scenario object (all fields under `scenario:` plus the
+              top-level `id`, `name`, `category`, `purpose`, `input`, etc.).
+
+              Inputs available in this step:
+              - scenario_path: {{scenario_path}}
 
           - id: run-sut
-            if: "{{eval_config.system_under_test.type}} == 'recipe'"
-            delegate_to: evaluator:recipes/internal/run-sut-recipe
-            inputs:
-              scenario: "{{scenario}}"
+            type: recipe
+            recipe: evaluator:recipes/internal/run-sut-recipe.yaml
+            condition: "{{eval_config.system_under_test.type}} == 'recipe'"
+            output: sut_output
+            on_error: continue
+            timeout: 1800
+            step_context:
+              scenario: "{{current_scenario}}"
               scenario_path: "{{scenario_path}}"
               sut_recipe_path: "{{eval_config.system_under_test.recipe_path}}"
               sut_inputs: "{{eval_config.system_under_test.inputs}}"
-              output_dir: "{{round_dir}}/outputs/{{scenario.id}}"
-              orchestrator_model: "{{orchestrator_model | default('')}}"
-            output: sut_output
-            on_error: continue
+              output_dir: "{{eval_config.round_dir}}/outputs/{{current_scenario.id}}"
+              orchestrator_model: "{{orchestrator_model}}"
 
           - id: run-sut-agent
-            if: "{{eval_config.system_under_test.type}} == 'agent'"
-            # (Stub — implemented in a future task. For now, returns ERROR with a TODO note.)
-            delegate_to: foundation:modular-builder
-            inputs:
-              scenario: "{{scenario}}"
-            prompt: |
-              type:agent SUT dispatcher not yet implemented. Return execution_status=error,
-              error_class=NOT_IMPLEMENTED, error_message="agent-type SUT dispatcher pending".
+            agent: foundation:modular-builder
+            condition: "{{eval_config.system_under_test.type}} == 'agent'"
             output: sut_output
             on_error: continue
+            timeout: 600
+            prompt: |
+              type:agent SUT dispatcher not yet implemented. Return
+              execution_status=error, error_class=NOT_IMPLEMENTED,
+              error_message="agent-type SUT dispatcher pending Phase 4 work".
+
+              Inputs available in this step:
+              - scenario: {{current_scenario}}
 
           - id: run-sut-command
-            if: "{{eval_config.system_under_test.type}} == 'command'"
-            # (Stub — implemented in a future task. For now, returns ERROR with a TODO note
-            #  AND validates allow_command flag is true.)
-            delegate_to: foundation:modular-builder
-            inputs:
-              scenario: "{{scenario}}"
-              allow_command: "{{eval_config.system_under_test.allow_command | default(false)}}"
-            prompt: |
-              type:command SUT dispatcher not yet implemented. First validate that
-              allow_command is true; if not, return error_class=COMMAND_NOT_ALLOWED with
-              a message explaining the user must set system_under_test.allow_command: true
-              in eval/config.yaml. Otherwise return error_class=NOT_IMPLEMENTED.
+            agent: foundation:modular-builder
+            condition: "{{eval_config.system_under_test.type}} == 'command'"
             output: sut_output
             on_error: continue
+            timeout: 600
+            prompt: |
+              type:command SUT dispatcher not yet implemented. First validate
+              that allow_command is true; if not, return
+              error_class=COMMAND_NOT_ALLOWED with a message explaining the
+              user must set system_under_test.allow_command: true in
+              eval/config.yaml. Otherwise return error_class=NOT_IMPLEMENTED.
 
-          - name: judge-output
-            description: Judge the SUT output against the rubric for this scenario
-            delegate_to: evaluator:judge
-            inputs:
-              strategy: "{{eval_config.strategy}}"
-              rubric: "{{eval_config.rubric}}"
-              scenario: "{{current_scenario}}"
-              sut_output: "{{sut_output}}"
+              Inputs available in this step:
+              - scenario: {{current_scenario}}
+              - allow_command: {{eval_config.system_under_test.allow_command | default(false)}}
+
+          - id: run-invariants
+            condition: "{{eval_config.invariants_runner}} != null"
+            output: invariants_report
+            on_error: continue
+            timeout: 600
+            prompt: |
+              Run the deterministic invariants check. If
+              eval_config.invariants_runner is set, run it via shell.
+              Pass BOTH --artifacts-root (where the SUT wrote output)
+              AND --scenario (path to the scenario YAML this run is
+              evaluating). The scenario carries the per-scenario contract
+              (`expected.output_path`, `expected.panel_count`,
+              `expected.text_language`, `expected.skip_invariants`) that
+              the invariants runner needs to fire correctly:
+
+                python {{eval_config.invariants_runner}} \
+                  --artifacts-root {{eval_config.round_dir}}/outputs/{{current_scenario.id}} \
+                  --scenario {{scenario_path}}
+
+              Without --scenario, INV-1-style "expected file at X" checks
+              degrade to "any non-empty PNG anywhere," panel-count checks
+              become no-ops, and OCR checks default to English even when
+              the scenario expects Japanese / Arabic / etc. Always pass it.
+
+              The runner emits JSON to stdout matching:
+                {"results": [{"dimension": "...", "verdict": "PASS|FAIL|SKIP", "evidence": "..."}],
+                 "overall": "PASS|FAIL"}
+
+              Capture and return the parsed JSON. If the runner exits non-zero
+              but produces parseable JSON, that is the expected FAIL signal —
+              do NOT treat it as an error. If --scenario is missing or unreadable,
+              the runner should still run and emit SKIP for contract-dependent
+              checks (back-compat path), not crash.
+
+              If invariants_runner is null/empty, return
+              {"results": [], "overall": "SKIP", "reason": "no invariants runner generated yet"}.
+
+              Inputs available in this step:
+              - invariants_runner: {{eval_config.invariants_runner}}
+              - artifacts_root: {{eval_config.round_dir}}/outputs/{{current_scenario.id}}
+              - scenario_path: {{scenario_path}}
+
+          - id: judge-output
+            agent: evaluator:judge
             output: scenario_result
             on_error: continue
+            timeout: 1800
+            prompt: |
+              Judge the SUT output against the rubric for this scenario.
+              Apply the configured strategy. Justification-before-score is
+              mandatory: write your evidence and reasoning per dimension
+              FIRST, then assign the numeric score.
 
-        collect: all_results
+              Hybrid judge integration:
+                - If invariants_report is present and any dimension's verdict
+                  is "FAIL", that dimension MUST score as binary FAIL in your
+                  output regardless of any other reasoning. The veto rule
+                  in the rubric short-circuits the overall verdict.
+                - Scaled-quality dimensions still run for context, even when
+                  invariants veto fires, so the user sees what else broke.
 
-      - name: write-results
-        description: >
-          Write round results to eval/results/, update scorecard.yaml,
-          regenerate dashboard.html, and present a summary.
-        delegate_to: evaluator:reporter
-        inputs:
-          eval_config: "{{eval_config}}"
-          all_results: "{{all_results}}"
-          project_path: "{{project_path}}"
+              Return a structured JSON result with v1.1 fields:
+                sut_prompt, judge_prompts (one per dimension), per-dimension
+                scores with evidence, overall_score, verdict.
+
+              Inputs available in this step:
+              - strategy: {{eval_config.strategy}}
+              - rubric: {{eval_config.rubric}}
+              - scenario: {{current_scenario}}
+              - sut_output: {{sut_output}}
+              - invariants_report: {{invariants_report}}
+
+      - id: write-results
+        agent: evaluator:reporter
+        parse_json: true
         output: round_summary
+        timeout: 1800
+        prompt: |
+          Write round results to {{eval_config.round_dir}}/results.yaml,
+          append a row to {{project_path}}/eval/scorecard.csv (creating it
+          with the v1.1 header if missing), and regenerate
+          {{project_path}}/eval/dashboard.html.
+
+          Stamp every result row with:
+            - experiment_id: {{experiment_id}}  (null if empty)
+            - variant_id:    {{variant_id}}     (null if empty)
+            - the resolved model triple (orchestrator_model, generator_model,
+              judge_model) from eval_config.resolved_models.
+
+          Present a human-readable summary in the chat:
+            - Round N completed in MM:SS
+            - X of Y scenarios PASS, Z FAIL (with verdicts)
+            - Veto-driven failures called out separately
+            - Top 3 dimension regressions vs the previous round (if any)
+            - Path to the regenerated dashboard
+
+          Return a structured JSON object that downstream callers (the
+          facade in particular) consume as the round summary:
+            {
+              "round_number": <int>,
+              "timestamp": "<ISO 8601>",
+              "overall_score": <float>,
+              "verdict": "PASS|MARGINAL|FAIL",
+              "dimension_scores": { "<key>": <float>, ... },
+              "scenario_results": [ <per-scenario result row>, ... ],
+              "delta_vs_previous": {
+                "overall": <float>,
+                "dimensions": { "<key>": <float>, ... }
+              } | null,
+              "artifacts": {
+                "results_path": "<abs path>",
+                "scorecard_path": "<abs path>",
+                "dashboard_path": "<abs path>"
+              },
+              "experiment_id": {{experiment_id}} | null,
+              "variant_id":    {{variant_id}}    | null,
+              "config": {
+                "orchestrator_model": "<resolved>",
+                "generator_model":    "<resolved>",
+                "judge_model":        "<resolved>",
+                "judge_strategy":     "<single-judge|multi-jury|adversarial-critics>"
+              }
+            }
+
+          Inputs available in this step:
+          - eval_config: {{eval_config}}
+          - all_results: {{all_results}}
+          - project_path: {{project_path}}
+          - experiment_id: {{experiment_id}}
+          - variant_id: {{variant_id}}
+          - model_overrides: {{model_overrides}}
+
+outputs:
+  # The recipe's return value when invoked via `type: recipe` from the
+  # facade or the experiment runner. Whatever write-results returned is
+  # the canonical round summary; downstream callers consume it as-is.
+  - name: round_summary
+    value: "{{round_summary}}"

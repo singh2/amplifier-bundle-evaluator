@@ -1,23 +1,29 @@
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────
 # define-evals.yaml — Staged recipe for setting up evaluations
-# ──────────────────────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────
 #
 # Usage:
-#   Execute evaluator:recipes/define-evals.yaml with project_path='.' reference_projects='' user_guidance=''
+#   amplifier tool invoke -B evaluator recipes operation=execute \
+#     recipe_path=@evaluator:recipes/define-evals.yaml \
+#     context='{"project_path": "."}'
 #
 # This recipe walks through three stages with approval gates:
 #   1. Discovery & rubric design (scan project, propose rubric)
 #   2. Scenario generation (create test cases)
-#   3. Artifact generation (write files, create dashboard shell)
+#   3. Artifact generation (write rubric.yaml, config.yaml, scenarios/*.yaml,
+#      checks/invariants.py runner, and dashboard.html shell)
 #
 # Each stage pauses for human review before proceeding.
-# ──────────────────────────────────────────────────────────────
+# Heavy agent steps carry timeout: 1800 (30 min) so real projects don't hit
+# the 600s default while a model is composing a long, structured artifact.
+# ─────────────────────────────────────────────────────────────────────────
 
 name: define-evals
 description: >
   Staged recipe for defining evaluations — scans a project, designs a rubric,
-  generates scenarios, and writes all artifacts with approval gates at each stage.
-version: "1.0.0"
+  generates scenarios, and writes all artifacts (including the deterministic
+  invariants.py runner and the dashboard.html shell) with approval gates.
+version: "1.1.0"
 author: Evaluator Bundle
 tags: [evaluation, rubric, scenarios, setup, staged]
 
@@ -33,84 +39,507 @@ context:
     default: ""
 
 stages:
-  # ── Stage 1: Discovery and Rubric ──────────────────────────
+  # ── Stage 1: Discovery and Rubric ────────────────────────────────────
   - name: discovery-and-rubric
     description: Scan the project and design a rubric for approval
     approval:
       required: true
-      message: >
+      prompt: >
         Review the proposed rubric above. Approve to proceed with scenario
         generation, or deny with feedback to revise.
     steps:
-      - name: scan-project
-        description: Scan the project to understand its structure, purpose, and quality signals
-        delegate_to: evaluator:repo-scanner
-        inputs:
-          project_path: "{{project_path}}"
-          reference_projects: "{{reference_projects}}"
-          user_guidance: "{{user_guidance}}"
+      - id: scan-project
+        agent: evaluator:repo-scanner
         output: scan_results
+        timeout: 1800
+        prompt: |
+          Scan the project to understand its structure, purpose, and quality
+          signals. Produce a structured scan report covering:
+            - What the project does (purpose, primary user-facing output)
+            - Architecture (entry points, agents, recipes, modules)
+            - Quality signals already present (tests, lint configs, docstrings,
+              git history of regression fixes — name commits + dates if found)
+            - Likely failure modes the evaluation should probe
+            - Recommended judge strategy (single, jury, or hybrid with
+              deterministic veto)
 
-      - name: design-rubric
-        description: Design an evaluation rubric based on scan results
-        delegate_to: evaluator:rubric-designer
-        prompt: >
-          What does quality mean to you?
+          Inputs available in this step:
+          - project_path: {{project_path}}
+          - reference_projects: {{reference_projects}}
+          - user_guidance: {{user_guidance}}
 
+      - id: design-rubric
+        agent: evaluator:rubric-designer
+        output: rubric_proposal
+        timeout: 1800
+        prompt: |
           Based on the scan results, design an evaluation rubric that captures
           the most important quality dimensions for this project.
-        inputs:
-          scan_results: "{{scan_results}}"
-          user_guidance: "{{user_guidance}}"
-        output: rubric_proposal
 
-  # ── Stage 2: Scenario Generation ───────────────────────────
+          Two-tier structure when warranted:
+            - Tier 1: hard invariants (binary, deterministic, with veto power)
+              for things like file-format contracts, schema validity, output
+              size/dimension constraints. These are checked by code, not LLM.
+            - Tier 2: scaled quality dimensions (1–5) judged by LLM jurors.
+
+          Each scaled dimension MUST include:
+            - name, key, weight, description
+            - levels 1, 3, 5 with concrete distinguishing criteria
+            - disqualifiers ("cannot score above N if X")
+            - judge role hint (editorial-reasoner, vision-model, etc.)
+
+          Verdict block: pass_at, fail_below, excellent_at thresholds + a
+          veto rule that lets binary FAIL force overall FAIL.
+
+          Inputs available in this step:
+          - scan_results: {{scan_results}}
+          - user_guidance: {{user_guidance}}
+
+  # ── Stage 2: Scenario Generation ─────────────────────────────────────
   - name: scenario-generation
     description: Generate evaluation scenarios for approval
     approval:
       required: true
-      message: >
+      prompt: >
         Review the proposed scenarios above. Approve to write all artifacts
         to disk, or deny with feedback to revise.
     steps:
-      - name: generate-scenarios
-        description: Generate test scenarios covering the rubric dimensions
-        delegate_to: evaluator:scenario-generator
-        inputs:
-          scan_results: "{{scan_results}}"
-          rubric_proposal: "{{rubric_proposal}}"
-          user_guidance: "{{user_guidance}}"
+      - id: generate-scenarios
+        agent: evaluator:scenario-generator
         output: scenarios
+        timeout: 1800
+        prompt: |
+          Generate test scenarios covering the rubric dimensions. Aim for the
+          60/25/15 representative/edge/adversarial split, and explicitly target
+          the failure modes that the rubric's disqualifiers were written to
+          prevent. Each adversarial scenario should be paired in its
+          `disqualifier_targets:` block with the specific rubric disqualifier
+          IDs it bait-tests.
 
-  # ── Stage 3: Artifact Generation ───────────────────────────
+          Inputs available in this step:
+          - scan_results: {{scan_results}}
+          - rubric_proposal: {{rubric_proposal}}
+          - user_guidance: {{user_guidance}}
+
+  # ── Stage 3: Artifact Generation ─────────────────────────────────────
   - name: artifact-generation
-    description: Write rubric, config, scenarios, and dashboard shell to disk
+    description: >
+      Write rubric, config, scenarios, deterministic invariants runner, and
+      dashboard shell to disk. No approval gate — these are mechanical writes
+      derived from artifacts the user already approved in stages 1 and 2.
     steps:
-      - name: write-artifacts
-        description: Write rubric.yaml, config.yaml, and scenario files to eval/
-        delegate_to: evaluator:rubric-designer
-        inputs:
-          rubric_proposal: "{{rubric_proposal}}"
-          scenarios: "{{scenarios}}"
-          scan_results: "{{scan_results}}"
+      - id: write-artifacts
+        agent: evaluator:rubric-designer
         output: artifacts_written
+        timeout: 1800
+        prompt: |
+          Write the approved rubric, config, and scenarios to disk under
+          {{project_path}}/eval/.
 
-      - name: generate-dashboard-shell
-        description: Create the initial dashboard.html shell
-        delegate_to: evaluator:reporter
-        inputs:
-          artifacts_written: "{{artifacts_written}}"
-        output: dashboard_created
+          Concretely you MUST create EXACTLY the following files:
+            - {{project_path}}/eval/rubric.yaml
+                (the approved rubric_proposal)
+            - {{project_path}}/eval/config.yaml
+                (judge roster, execution policy, project invariants)
+            - {{project_path}}/eval/scenarios/<NN>-<slug>.yaml
+                (ONE file per scenario; NN = zero-padded numeric prefix preserving order)
 
-      - name: present-next-steps
-        description: Present completion summary and next steps to the user
-        prompt: >
-          Summarize what was created and explain how to run evaluations next:
-            - eval/rubric.yaml — the evaluation rubric
-            - eval/config.yaml — evaluation configuration
-            - eval/scenarios/ — test scenario files
-            - eval/dashboard.html — dashboard shell
+          ── Single source of truth for scenarios ──────────────────────────
+          DO NOT also write a consolidated `eval/scenarios.yaml` — the
+          framework runtime (run-evals.yaml's load-config step) reads
+          scenarios via `eval/scenarios/*.yaml` glob. A second consolidated
+          file is a duplicate source of truth that drift-rots silently:
+          someone edits one, the other is wrong by morning.
 
-          Suggest running: evaluator:recipes/run-evals.yaml
+          If `config.yaml` needs to reference scenarios, point it at the
+          directory glob `eval/scenarios/*.yaml`, NOT a single file path.
+          ──────────────────────────────────────────────────────────────────
+
+          Use the `write_file` (or apply_patch / create_file) tool for each. Do not just
+          summarize the content in chat — actually write the files. After writing,
+          verify by listing eval/ and report the absolute paths.
+
+          Inputs available in this step:
+          - rubric_proposal: {{rubric_proposal}}
+          - scenarios: {{scenarios}}
+          - scan_results: {{scan_results}}
+          - project_path: {{project_path}}
+
+      # ── Programmatic verification of write-artifacts ───────────────────
+      # The previous step asks one agent to write 3+ files in a single
+      # invocation. Long structured outputs sometimes drop a file silently
+      # — the user gets a green checkmark and a broken `run-evals` later.
+      # This step does a deterministic on-disk check before the rest of
+      # the pipeline depends on those files existing.
+      - id: verify-core-artifacts
+        agent: foundation:modular-builder
+        parse_json: true
+        output: artifact_verification
+        timeout: 600
+        prompt: |
+          Verify that write-artifacts actually wrote every required file
+          to disk. Use the `bash` tool to inspect the filesystem; do NOT
+          trust the previous step's chat output.
+
+          Required files (must all exist and be non-empty):
+            - {{project_path}}/eval/rubric.yaml
+            - {{project_path}}/eval/config.yaml
+            - At least one file matching {{project_path}}/eval/scenarios/*.yaml
+
+          Procedure:
+            1. Run: `ls -la {{project_path}}/eval/`
+            2. Run: `ls -la {{project_path}}/eval/scenarios/`
+            3. For each required file: confirm presence and that size > 0
+               (e.g., `test -s <path> && echo OK || echo MISSING`).
+            4. Read the first 5 lines of each YAML file to confirm it's
+               not garbage (e.g., `head -5 <path>`).
+
+          Return strict JSON:
+            {
+              "verified": true,
+              "rubric_path": "<absolute path>",
+              "config_path": "<absolute path>",
+              "scenario_paths": ["<abs path>", ...],
+              "scenario_count": <int>
+            }
+
+          Or, if anything is missing or empty:
+            {
+              "verified": false,
+              "error_class": "ARTIFACTS_INCOMPLETE",
+              "missing": ["<relative path>", ...],
+              "empty": ["<relative path>", ...],
+              "remediation": "Re-run the write-artifacts step or write the missing file(s) manually before continuing."
+            }
+
+          DO NOT continue silently if files are missing. The user needs
+          to know NOW, not 30 minutes from now when run-evals fails to
+          load eval/rubric.yaml.
+
+          Inputs available in this step:
+          - project_path: {{project_path}}
+          - artifacts_written: {{artifacts_written}}
+
+      - id: audit-scenario-assets
+        type: bash
+        on_error: continue
+        timeout: 60
+        output: missing_assets_report
+        command: |
+          # Audit fixture assets referenced by scenarios.
+          #
+          # Scenarios may reference relative paths like:
+          #   eval/scenario-assets/foo.png
+          #   eval/fixtures/baz.json
+          #   tests/fixtures/transcript.vtt
+          # If any such referenced path does not exist on disk, the scenario
+          # cannot run end-to-end. The team's archived eval system had the
+          # same issue silently. We surface it instead.
+          #
+          # Output: JSON to stdout (captured into context as missing_assets_report).
+          set +e
+          cd "{{project_path}}"
+          python3 <<'PYEOF'
+          import json
+          import re
+          from pathlib import Path
+
+          eval_dir = Path("eval")
+          if not eval_dir.is_dir():
+              print(json.dumps({"checked": False, "reason": "no eval/ directory"}))
+              raise SystemExit(0)
+
+          # Collect every scenario-shaped YAML file
+          scenario_files = []
+          if (eval_dir / "scenarios").is_dir():
+              scenario_files.extend(sorted((eval_dir / "scenarios").glob("*.yaml")))
+          if (eval_dir / "scenarios.yaml").is_file():
+              scenario_files.append(eval_dir / "scenarios.yaml")
+
+          # Match relative paths that look like fixture references (asset extensions
+          # under eval/, fixtures/, tests/fixtures/, scenario-assets/, samples/).
+          ASSET_RE = re.compile(
+              r"(?:^|[\s\"'(])"
+              r"((?:eval/|tests/fixtures/|fixtures/|samples/)"
+              r"[A-Za-z0-9_./\-]+"
+              r"\.(?:png|jpg|jpeg|gif|webp|svg|pdf|vtt|json|yaml|yml|md|txt|csv))"
+          )
+
+          missing = []
+          referenced_total = 0
+          for sf in scenario_files:
+              try:
+                  text = sf.read_text(encoding="utf-8", errors="ignore")
+              except OSError:
+                  continue
+              for m in ASSET_RE.finditer(text):
+                  path = m.group(1)
+                  referenced_total += 1
+                  if not Path(path).exists():
+                      missing.append({"scenario_file": str(sf.relative_to(".")), "missing_asset": path})
+
+          # De-duplicate by (scenario_file, missing_asset)
+          seen = set()
+          uniq = []
+          for entry in missing:
+              key = (entry["scenario_file"], entry["missing_asset"])
+              if key in seen:
+                  continue
+              seen.add(key)
+              uniq.append(entry)
+
+          report = {
+              "checked": True,
+              "scenarios_inspected": len(scenario_files),
+              "asset_references_total": referenced_total,
+              "missing_count": len(uniq),
+              "missing": uniq,
+              "remediation": (
+                  "For each missing asset: either provide the file at the declared "
+                  "path, or edit the scenario to remove the reference and add "
+                  "skip_until_assets_provided: true to its expected: block. "
+                  "Scenarios with missing assets cannot run end-to-end."
+              ) if uniq else "All referenced fixture assets present.",
+          }
+          print(json.dumps(report, indent=2))
+          PYEOF
+          exit 0
+
+      - id: generate-invariants-runner
+        agent: evaluator:rubric-designer
+        output: invariants_runner_path
+        timeout: 1800
+        on_error: continue
+        prompt: |
+          The rubric has been written. Now generate a runnable Python script
+          that implements the deterministic checks for ALL Tier-1 binary
+          dimensions in the rubric. This script is the deterministic judge
+          referenced by config.yaml.
+
+          File to create:
+            {{project_path}}/eval/checks/invariants.py
+          Also create:
+            {{project_path}}/eval/checks/__init__.py     (empty, makes it a package)
+
+          ── Per-scenario contract (CRITICAL — read this carefully) ────────
+
+          The runner MUST accept TWO arguments:
+            --artifacts-root <path>   (where the SUT wrote its output)
+            --scenario      <path>    (path to the scenario YAML being checked;
+                                       OPTIONAL — back-compat path runs without it)
+
+          When --scenario is provided, the runner reads its `expected:` block:
+            scenario:
+              expected:
+                output_path: "<rel path under artifacts-root>"  # optional
+                panel_count: <int>                              # optional
+                text_language: <"en"|"ja"|"zh"|"ar"|"none">     # optional, default "en"
+                skip_invariants: ["<dim_key>", ...]             # optional
+
+          These fields are what makes deterministic invariants ACTUALLY FIRE
+          rather than fall through to weak heuristics. Without them:
+            - "expected file at X" checks degrade to "any non-empty PNG anywhere"
+            - panel-count checks become no-ops
+            - OCR checks default to English even on Japanese-calligraphy outputs
+              and hard-FAIL the scenario via the veto rule
+
+          When --scenario is missing or unreadable: the runner runs anyway
+          (back-compat) but contract-dependent checks return SKIP with
+          evidence "no scenario manifest provided" — never crash.
+
+          ── Required script structure ─────────────────────────────────────
+
+            1. Module docstring linking back to rubric.yaml and listing the
+               dimensions it covers, AND documenting both CLI flags.
+
+            2. A check_<dimension_key>(artifacts_root: Path, scenario: dict | None) -> dict
+               function for every dimension whose `judge: deterministic`.
+               (`scenario` is the parsed YAML — None when --scenario not provided.)
+               Returns {"dimension": "<key>", "verdict": "PASS"|"FAIL"|"SKIP",
+                        "evidence": "<concrete file:line or measurement>",
+                        "details": [...]}
+
+            3. A main() function that:
+                 - parses --artifacts-root and --scenario from argv (--scenario optional)
+                 - parses the scenario YAML when provided (PyYAML; SKIP-degrade if missing)
+                 - for each check: if its dimension key is in
+                   scenario["expected"]["skip_invariants"], emit
+                   {"verdict": "SKIP", "evidence": "skipped per scenario.expected.skip_invariants"}
+                   without invoking the check function
+                 - emits JSON to stdout: {"results": [...], "overall": "PASS"|"FAIL"}
+                 - exits 0 if all PASS or SKIP, 1 if any FAIL
+
+            4. Imports MUST degrade gracefully. If PIL / pytesseract / PyYAML /
+               python-pptx / pydantic / ffprobe isn't available, the relevant
+               check returns verdict="SKIP" with evidence explaining what's missing.
+               NEVER raise an unhandled ImportError. ffprobe is invoked via
+               subprocess.run; do not assume the python ffmpeg-python package.
+
+          ── Worked examples (use these patterns) ──────────────────────────
+
+          Example 1 — file-existence at a declared path (INV-1 pattern):
+
+            def check_image_exists_at_path(artifacts_root: Path, scenario: dict | None) -> dict:
+                key = "image_exists_at_path"
+                expected = (scenario or {}).get("expected", {})
+                rel = expected.get("output_path")
+                if not rel:
+                    # back-compat: any non-empty PNG anywhere counts as PASS
+                    pngs = [p for p in artifacts_root.rglob("*.png") if p.stat().st_size > 0]
+                    return {"dimension": key,
+                            "verdict": "PASS" if pngs else "FAIL",
+                            "evidence": f"no manifest; {len(pngs)} non-empty PNG(s) found",
+                            "details": [str(p) for p in pngs[:5]]}
+                target = artifacts_root / rel
+                if target.is_file() and target.stat().st_size > 0:
+                    return {"dimension": key, "verdict": "PASS",
+                            "evidence": f"{rel} present ({target.stat().st_size} bytes)",
+                            "details": [str(target)]}
+                return {"dimension": key, "verdict": "FAIL",
+                        "evidence": f"expected {rel} at {target}, not found or empty",
+                        "details": []}
+
+          Example 2 — panel-count match (INV-3 pattern):
+
+            def check_panel_count_matches(artifacts_root: Path, scenario: dict | None) -> dict:
+                key = "panel_count_matches"
+                expected = (scenario or {}).get("expected", {})
+                want = expected.get("panel_count")
+                if not isinstance(want, int):
+                    return {"dimension": key, "verdict": "SKIP",
+                            "evidence": "scenario.expected.panel_count not an integer; check is a no-op",
+                            "details": []}
+                # count panel files: prefer scenario.expected.output_path basename + _panel_N.png
+                pngs = sorted(artifacts_root.rglob("*.png"))
+                got = len(pngs)
+                return {"dimension": key,
+                        "verdict": "PASS" if got == want else "FAIL",
+                        "evidence": f"expected {want} panel(s), found {got}",
+                        "details": [str(p) for p in pngs]}
+
+          Example 3 — language-aware OCR (INV-4 pattern):
+
+            def check_ocr_yields_nontrivial_text(artifacts_root: Path, scenario: dict | None) -> dict:
+                key = "ocr_yields_nontrivial_text"
+                expected = (scenario or {}).get("expected", {})
+                lang = expected.get("text_language", "en")
+                if lang == "none":
+                    return {"dimension": key, "verdict": "SKIP",
+                            "evidence": "scenario expects no text rendering",
+                            "details": []}
+                try:
+                    import pytesseract
+                except ImportError:
+                    return {"dimension": key, "verdict": "SKIP",
+                            "evidence": "pytesseract not installed",
+                            "details": []}
+                # pytesseract.image_to_string supports lang= via Tesseract language packs
+                # for non-English scenarios, SKIP if the language pack is unavailable rather than
+                # mis-FAIL English-rules against Japanese kanji or Arabic script
+                try:
+                    available = set(pytesseract.get_languages())
+                except Exception:
+                    available = {"eng"}
+                lang_map = {"en": "eng", "ja": "jpn", "zh": "chi_sim", "ar": "ara"}
+                tess_lang = lang_map.get(lang, "eng")
+                if tess_lang != "eng" and tess_lang not in available:
+                    return {"dimension": key, "verdict": "SKIP",
+                            "evidence": f"tesseract language pack '{tess_lang}' for scenario.text_language={lang} not installed",
+                            "details": []}
+                # ... real OCR logic with the chosen language ...
+
+          Example 4 — generic dimension-specific PNG check (no contract needed):
+
+            def check_dimensional_integrity(artifacts_root: Path, scenario: dict | None) -> dict:
+                try:
+                    from PIL import Image
+                except ImportError:
+                    return {"dimension": "dimensional_integrity",
+                            "verdict": "SKIP",
+                            "evidence": "PIL not installed; install Pillow"}
+                bad = []
+                for png in artifacts_root.rglob("*.png"):
+                    with Image.open(png) as im:
+                        if im.size != (1536, 864):
+                            bad.append(f"{png}: {im.size}")
+                return {"dimension": "dimensional_integrity",
+                        "verdict": "FAIL" if bad else "PASS",
+                        "evidence": "; ".join(bad) or "all PNGs 1536x864",
+                        "details": bad}
+
+          Use the rubric's `pass_criteria` / `fail_criteria` text as the
+          authoritative spec for each check. Cite the rubric dimension key
+          and the relevant scenario.expected.* field in the function's
+          docstring.
+
+          Inputs available in this step:
+          - rubric_proposal: {{rubric_proposal}}
+          - scan_results: {{scan_results}}
+          - artifacts_written: {{artifacts_written}}
+          - project_path: {{project_path}}
+
+      - id: generate-dashboard-shell
+        agent: evaluator:reporter
+        output: dashboard_path
+        timeout: 1800
+        on_error: continue
+        prompt: |
+          Create the initial dashboard.html shell for this project. This is
+          the empty viewer that gets populated when the first round of
+          evaluations runs.
+
+          File to create:
+            {{project_path}}/eval/dashboard.html
+
+          Required content:
+            - Self-contained HTML (no external CDN dependencies that break
+              file:// viewing) with the four standard tabs: Trend, Round
+              Comparison, Round Detail, Case Inspector.
+            - A clear empty state on each tab ("No rounds yet — run
+              evaluator:recipes/run-evals.yaml to populate this view") so the
+              user can open the file immediately and confirm it works.
+            - The dashboard reads from eval/scorecard.csv and eval/rounds/
+              when those exist; show a graceful fallback when they don't.
+            - Honor the dashboard design system documented in
+              evaluator:design/DESIGN.md (anti-pattern catalog §9).
+
+          After writing, verify the file exists and report its absolute path.
+
+          Inputs available in this step:
+          - rubric_proposal: {{rubric_proposal}}
+          - artifacts_written: {{artifacts_written}}
+          - project_path: {{project_path}}
+
+      - id: present-next-steps
+        agent: evaluator:reporter
         output: next_steps
         on_error: continue
+        timeout: 600
+        prompt: |
+          Summarize what was created and explain how to run evaluations next.
+          Include the absolute paths of every file you can see was created.
+
+          Expected files at this point:
+            - {{project_path}}/eval/rubric.yaml — the evaluation rubric
+            - {{project_path}}/eval/config.yaml — judge roster and execution policy
+            - {{project_path}}/eval/scenarios/*.yaml — test scenarios
+            - {{project_path}}/eval/checks/invariants.py — deterministic runner
+              for the rubric's binary dimensions (run standalone with
+              `python eval/checks/invariants.py --artifacts-root <path>`)
+            - {{project_path}}/eval/dashboard.html — empty dashboard shell
+
+          Suggest:
+            1. Inspect eval/rubric.yaml and eval/scenarios/ — push back on
+               anything that doesn't match the project's actual quality goals.
+            2. Open eval/dashboard.html in a browser to confirm it renders.
+            3. Run a smoke test of the deterministic runner against an
+               existing artifact directory if the project has one
+               (e.g., `python eval/checks/invariants.py --artifacts-root runs/<latest>`).
+            4. When ready, run `evaluator:recipes/run-evals.yaml` to score the
+               project against the rubric.
+
+          Inputs available in this step:
+          - artifacts_written: {{artifacts_written}}
+          - invariants_runner_path: {{invariants_runner_path}}
+          - dashboard_path: {{dashboard_path}}
+          - project_path: {{project_path}}

@@ -131,6 +131,9 @@ After scoring all dimensions, produce the aggregate:
   "scenario_id": "scenario-01",
   "overall_score": 4.2,
   "verdict": "PASS",
+  "overall_impression": "Strong visual design with clear technical accuracy. The grid system holds together throughout, but the footer breaks the pattern and one image lacks alt text.",
+  "top_strength": "Consistent typography scale and limited color palette",
+  "top_weakness": "Footer alignment breaks the established grid",
   "dimensions": [
     {
       "dimension_key": "visual-composition",
@@ -159,6 +162,16 @@ After scoring all dimensions, produce the aggregate:
   }
 }
 ```
+
+#### The aggregate-summary fields are required, not optional
+
+Per-dimension `evidence_positive` / `evidence_negative` lists are necessary but not sufficient for human review. Reviewers scanning a long round of results need a one-line summary of *why this scenario is interesting* — not a re-read of seven independent dimension verdicts.
+
+- **`overall_impression`** — 2–3 sentences. The narrative version of the score. What is this output, and why did it land where it did? Reads like a sentence a senior reviewer would say out loud during a calibration meeting.
+- **`top_strength`** — One short phrase (≤12 words). The single most valuable thing this output gets right. Used by the dashboard's Round Detail tab and by trend-delta reports as the human-readable hook.
+- **`top_weakness`** — One short phrase (≤12 words). The single most consequential thing this output gets wrong. If `verdict: FAIL`, this should name the failure. If `verdict: PASS`, this should name the strongest case for refinement.
+
+Both `top_strength` and `top_weakness` MUST be populated even on `verdict: PASS` runs — the framework's longitudinal value depends on watching weaknesses shift round-over-round, not just verdict flips. Saying "no notable weakness" is acceptable wording when the output is genuinely strong, but the field cannot be empty.
 
 ## Bias Awareness
 

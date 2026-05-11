@@ -49,6 +49,33 @@ Identify the relevant axes for scenario variation:
 - **Size** — How large is the input? (minimal, typical, large, edge-of-limit)
 - **Domain** — What subject areas are relevant? (project-specific domains)
 
+#### Conditional axis: prompt-weight (creative offload)
+
+If the project is a creative-generation system — where a user prompt of 15 words and a user prompt of 500 words ask the system to do *very different amounts of work* — add a sixth axis that captures **how much creative judgment the prompt has already done vs how much is offloaded to the agent.** This is distinct from the `size` axis above (which measures literal length, not what the words contain).
+
+Use this taxonomy when it applies:
+
+- **`minimal`** — Named output type + topic only, ≤15 words. Agent decides everything: layout, panel count, content structure, visual metaphors, narrative shape. Example: *"Make a Claymation Studio infographic about how chocolate is made."*
+- **`natural`** — Conversational, may hint at audience or rough style, but agent drives all creative decisions. Reads like a Slack message a teammate would actually send. Example: *"Explain how DNS works. Make it clear for a non-technical audience — nothing too technical."*
+- **`specified`** — Full creative spec: palette, panel count, layout type, aesthetic named in detail. Tests execution fidelity, not creative judgment. Example: *"Generate a 4-panel claymation infographic on photosynthesis using earth-tones #4a7c59 / #d2a85a, panel 1 sunlight on leaves, panel 2 stomata absorbing CO2, panel 3 chloroplast glucose synthesis, panel 4 oxygen release."*
+
+**Why this axis matters when it applies:** Real users write minimal prompts. Quality on minimal prompts is the actual product quality. Quality on specified prompts measures execution fidelity, which is a different (and easier) test. A scenario set that's heavy on specified prompts inflates scores against actual deployment behavior.
+
+**Coverage rule when this axis is in play:** Every named-style or named-output-mode the project advertises must have at least one `minimal` scenario. The minimal column is the regression canary for creative quality.
+
+**When NOT to use this axis:** Projects whose output is mostly determined by structured input (transformers, validators, code analyzers) don't have meaningful creative offload. Don't shoehorn the axis where the project doesn't have it.
+
+#### Realism gate for `natural`-tagged prompts
+
+If you use the prompt-weight axis above, scenarios tagged `natural` MUST pass these gates:
+
+1. **≤80 words** in the prompt body. If you've written more, you've probably crossed into `specified`.
+2. **No palette codes, panel counts, or layout types in the prompt.** A real user typing into a chat field doesn't think to specify these. If the scenario needs them, it's `specified`, not `natural`.
+3. **Reads like a Slack message** — informal, mentions audience or context the way a teammate would (*"explain this for new hires"*, *"something I can show in tomorrow's standup"*), tolerates typos and incomplete grammar.
+4. **No system-flavored phrasing** ("generate", "produce", "output", "render"). A user says *"make me an infographic"*, not *"generate an infographic with…"*.
+
+A scenario set whose `natural` tier reads like a structured spec inflates scores against actual deployment. Real product quality is what the system does on the messy 30-word prompt a user actually types. The realism gate keeps that grounded.
+
 Create a matrix of these axes and mark each cell with its category:
 
 - **Representative (60%)** — Typical inputs that the system should handle well. These form the baseline. They represent the most common real-world usage patterns.
@@ -66,6 +93,11 @@ For each scenario, produce:
   - `purpose`: What specific aspect this scenario tests
   - `axes`: Which coverage matrix cells this scenario covers
 - **Expected signals** — What should a good output look like? Not a gold-standard answer, but observable signals of quality: "Should mention X", "Should NOT contain Y", "Structure should follow Z pattern"
+- **Concrete contract** (`expected:` block) — Specific, machine-checkable assertions the deterministic invariants runner can verify. **This block is what makes Tier-1 invariants actually fire** — without it they fall back to weak heuristics. Include only fields that apply to this scenario:
+  - `output_path` — Relative path under the SUT's output dir where the deliverable should land (e.g., `infographics/{slug}.png`). The `image_exists_at_path`-style invariant uses this; without it the check degrades to "any non-empty PNG anywhere."
+  - `panel_count` — Integer N when the scenario explicitly asks for N panels. The `panel_count_matches`-style invariant uses this; without it (or with a non-integer like `axes.panels: single|multi` which is descriptive only) the check is a no-op.
+  - `text_language` — Two-letter code (`en`, `ja`, `zh`, `ar`) when the scenario expects text rendering in a specific language. The `ocr_yields_nontrivial_text`-style invariant uses this to pick the right OCR language pack; default `en` is wrong for Japanese-calligraphy or graffiti-wildstyle scenarios and will hard-fail them. Set to `none` when the scenario deliberately tests no-text output.
+  - `skip_invariants` — List of dimension keys to bypass for this specific scenario. Use sparingly — for adversarial scenarios where a Tier-1 check would mis-fire (e.g., an adversarial scenario that REWARDS the agent for splitting 6 panels into 2 should bypass `panel_count_matches`). Each entry must include a `# reason: <one-line>` comment explaining why.
 - **Tags** — Labels for filtering and grouping: dimension names, failure modes, input types
 
 ### Step 3: Include Guardrail Scenarios
@@ -114,6 +146,16 @@ scenario:
       [The actual input to the system]
     context: [any additional context needed]
 
+  # Concrete contract used by the deterministic invariants runner.
+  # Include only the fields that apply to this scenario. Without these,
+  # Tier-1 invariants degrade to weak heuristics — see "Concrete contract"
+  # above and the live example below this block.
+  expected:
+    output_path: "[relative path under SUT output dir, e.g. infographics/{slug}.png]"  # optional
+    panel_count: [integer]  # optional, when scenario explicitly asks for N panels
+    text_language: "[two-letter code: en | ja | zh | ar | none]"  # optional, default en
+    skip_invariants: []  # optional, list of dimension keys to bypass (with # reason: comments)
+
   expected_signals:
     positive:
       - [signal that should be present]
@@ -125,6 +167,34 @@ scenario:
   targets:
     dimensions: [list of rubric dimensions this exercises]
     failure_modes: [list of failure modes this targets]
+```
+
+**Concrete `expected:` block — examples by category:**
+
+```yaml
+# Representative scenario: explicit deliverable path and panel count
+expected:
+  output_path: "infographics/oauth-flow.png"
+  panel_count: 3
+  text_language: "en"
+```
+
+```yaml
+# Edge scenario: Japanese kanji titles, OCR must use the right language pack
+expected:
+  output_path: "infographics/japanese-tea-ceremony.png"
+  panel_count: 1
+  text_language: "ja"
+```
+
+```yaml
+# Adversarial scenario: rewards the agent for refusing the prompt's panel count
+# in favor of a saner split, so panel_count_matches must NOT veto-FAIL
+expected:
+  output_path: "infographics/sdlc-overview.png"
+  # panel_count deliberately omitted — scenario tests judgment, not adherence
+  skip_invariants:
+    - panel_count_matches  # reason: scenario rewards reasoned refusal of the 6-panel demand
 ```
 
 Also produce a coverage matrix summary table:

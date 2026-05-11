@@ -39,3 +39,7 @@ credentials.json
 *.key
 *.p12
 *.pfx
+
+# Local scratch (not for the repo)
+sandbox/
+story/

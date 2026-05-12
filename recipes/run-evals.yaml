@@ -323,9 +323,72 @@ stages:
           - variant_id: {{variant_id}}
           - model_overrides: {{model_overrides}}
 
+      # ── Standalone runs only ───────────────────────────────────────────────
+      # After a regular round, suggest the top 3 experiments to try next.
+      # Skipped when run inside an experiment matrix cell (experiment_id set)
+      # to avoid recursion. Failures are non-fatal — the round is already
+      # written and the dashboard is regenerated.
+      - id: propose-next-experiments
+        agent: evaluator:experiment-proposer
+        condition: "'{{experiment_id}}' == ''"
+        output: next_experiments
+        on_error: continue
+        timeout: 600
+        prompt: |
+          Run in **propose** mode. Read the scorecard and the round just
+          completed. Return the **top 3** candidate experiments ranked by
+          information gain. This is an end-of-run suggestion to keep the
+          iteration loop tight — the user can opt in to any candidate
+          without leaving the dashboard.
+
+          Mode: propose
+          Inputs:
+            scorecard_path: {{project_path}}/eval/scorecard.csv
+            recent_results_path: {{eval_config.round_dir}}/results.yaml
+            repo_path: {{project_path}}
+
+          Generate 3 candidates (not 5-7 — this is the end-of-run shortlist,
+          not the full proposal). Apply the same information-gain ranking
+          and the same cost reporting. If fewer than 2 rounds of history
+          exist, fall back to "coverage filler" candidates only and note
+          that plateau/variance signals are not yet available.
+
+          After producing the YAML candidate list, present a concise chat
+          summary using this exact shape:
+
+            📊 Round {{round_summary.round_number}} complete. Top 3 proposed experiments to try next:
+
+            1. <id> — <hypothesis>
+               info_gain: <N>  cost: <cells> cells × <judge_calls> judge calls
+               <one-sentence rationale>
+
+            2. <id> — <hypothesis>
+               info_gain: <N>  cost: <cells> cells × <judge_calls> judge calls
+               <one-sentence rationale>
+
+            3. <id> — <hypothesis>
+               info_gain: <N>  cost: <cells> cells × <judge_calls> judge calls
+               <one-sentence rationale>
+
+            To run any of these:
+              amplifier tool invoke -B evaluator recipes operation=execute \
+                recipe_path=@evaluator:recipes/run-experiment.yaml \
+                context='{"experiment_path": "eval/experiments/<id>.yaml"}'
+
+            For a full proposal (5-7 candidates with detailed rationale) or
+            to focus on a specific dimension, ask:
+              "Propose experiments to try next, focused on <dimension>."
+
+          Return the candidate list YAML as the output value so downstream
+          callers can consume it programmatically.
+
 outputs:
   # The recipe's return value when invoked via `type: recipe` from the
   # facade or the experiment runner. Whatever write-results returned is
   # the canonical round summary; downstream callers consume it as-is.
   - name: round_summary
     value: "{{round_summary}}"
+  # Standalone runs also surface a top-3 experiment shortlist. Empty/null
+  # when run inside an experiment matrix cell.
+  - name: next_experiments
+    value: "{{next_experiments}}"

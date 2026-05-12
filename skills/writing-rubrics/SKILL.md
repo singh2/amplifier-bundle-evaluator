@@ -24,11 +24,35 @@ A practical guide for creating project-specific evaluation rubrics. This skill c
 - **Vague dimensions**: "Overall Quality" tells you nothing when it scores low. Be specific: "Typography Rendering" tells you exactly what to fix.
 - **Missing guardrail dimensions**: Every rubric should include at least one dimension that catches safety/correctness failures, even if the project is primarily about aesthetics.
 
-## Step 2: Write Score-Level Definitions
+## Step 2: Choose Scoring Approach & Write Definitions
 
-### The 5-Level Pattern
+### The Two-Question Test
 
-For each dimension, write what separates each score level:
+Before picking binary or 1-5 for a dimension, run this test:
+
+1. **Can you write `pass_criteria:` and `fail_criteria:` that crisply distinguish pass from fail?**
+   - YES → use binary
+2. **Are there meaningful gradations beyond pass/fail — distinct enough that you can write level descriptors for 1, 3, and 5 that nobody would confuse?**
+   - YES → use 1-5 scale
+   - NO → return to binary
+
+**Anti-pattern this catches:** putting a dimension on a 1-5 scale when nobody can actually distinguish a 3 from a 4. That's a binary dimension wearing scaled clothing — and it produces correlated, low-discriminative scores that look like signal but are noise. (Source: Eugene Yan, Hamel Husain — both strongly advocate binary labels where applicable.)
+
+### Binary Template
+
+For objective/factual dimensions and any dimension that passed the first question above:
+
+```
+Dimension: Format Compliance
+  PASS (1.0): Output is valid HTML, all required sections present, renders without errors
+  FAIL (0.0): Invalid HTML, missing required sections, or rendering errors
+```
+
+`pass_criteria:` is the specific conditions that must ALL be true. `fail_criteria:` is any single condition that triggers failure.
+
+### 1-5 Scaled Template
+
+For dimensions that passed BOTH questions above — genuinely gradient subjective qualities:
 
 ```
 5 - EXCEPTIONAL: [What makes this the best possible? Specific observable qualities.]
@@ -38,22 +62,15 @@ For each dimension, write what separates each score level:
 1 - POOR: [Fundamentally broken. What makes this completely unacceptable?]
 ```
 
-### Writing Good Definitions
+When using scales: **integer, not continuous, not 1-10.** LLMs are more reliable with categorical integer 1-5 scales than continuous scales or wider ranges.
+
+### Writing Good Definitions (for both binary and scaled)
 
 - **Observable, not subjective**: "Uses consistent heading hierarchy" not "looks professional"
-- **Comparative**: Each level should clearly differ from adjacent levels
+- **Comparative** (scaled only): Each level should clearly differ from adjacent levels
 - **Include examples**: "e.g., heading sizes decrease monotonically (H1 > H2 > H3)"
 - **Specify disqualifiers**: "Score cannot exceed 3 if [critical flaw] is present"
-
-### Binary Dimensions
-
-For objective/factual dimensions, use pass/fail:
-
-```
-Dimension: Format Compliance
-  PASS (1.0): Output is valid HTML, all required sections present, renders without errors
-  FAIL (0.0): Invalid HTML, missing required sections, or rendering errors
-```
+- **"Good" and "poor" are banned**: say what you actually mean
 
 ## Step 3: Assign Weights
 

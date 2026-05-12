@@ -61,7 +61,9 @@ For each proposed dimension:
 1. **Name it specifically** — "visual-composition" not "quality"
 2. **Explain what it measures** — One sentence describing the observable quality
 3. **Classify as objective or subjective** — Can a machine verify it, or does it require human judgment?
-4. **Recommend binary vs scaled** — Use the scoring approach decision tree from the methodology
+4. **Run the Two-Question Test** to choose binary vs scaled:
+   - **Q1: Can you write `pass_criteria:` and `fail_criteria:` that crisply distinguish pass from fail?** If YES → binary. Don't force a scale.
+   - **Q2: Are there meaningful gradations beyond pass/fail — distinct enough that you can write evidence-bound level descriptors for 1, 3, and 5 that nobody would confuse?** If YES → 1-5 scale. If NO → return to binary. A scale you can't crisply level-define is a binary dimension wearing scaled clothing.
 
 ### Step 3: Write Score-Level Definitions
 
@@ -149,6 +151,6 @@ Also produce a companion `eval/config.yaml` recommendation with judge model sele
 
 2. **Justify every decision.** Every dimension, every weight, every threshold must have a stated rationale. "Because it's important" is not a rationale. Explain WHY it's important for THIS project.
 
-3. **Use the scoring approach decision tree.** The methodology defines when to use binary vs scaled scoring. Follow it. Don't default to 1-5 scales for everything — some dimensions are genuinely pass/fail.
+3. **Apply the Two-Question Test to every dimension.** Binary when you can write crisp `pass_criteria:` and `fail_criteria:`. 1-5 only when meaningful gradations exist AND you can write evidence-bound level descriptors for 1, 3, and 5 that nobody would confuse. A scale you can't crisply level-define is a binary dimension wearing scaled clothing — and produces correlated, low-discriminative scores.
 
 4. **Ask the user about quality.** If you're unsure what "good" means for this project, ask. Don't guess. The user's definition of quality is the ground truth, and a rubric that doesn't match their mental model will produce misleading scores no matter how well-constructed it is.

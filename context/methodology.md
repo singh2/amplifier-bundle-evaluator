@@ -57,11 +57,19 @@ The evaluator agents implement this by scanning the repo and understanding the p
 - **Adherence / Compliance** — does it follow specified constraints or frameworks?
 - **User Alignment** — would the target audience find this useful/appropriate?
 
-### Scoring Scales
+### Scoring Scales — The Two-Question Test
 
-**Integer 1-5 scales preferred.** Clear, explicit definitions for what each score level means per dimension. LLMs are more reliable with categorical integer scales than continuous scales or 1-10 ranges. (Source: state-of-the-art consensus)
+For every proposed dimension, run this test before choosing scaled or binary:
 
-**Binary for objective dimensions.** If something is either correct or incorrect (fact accuracy, format compliance), use pass/fail. Don't force a 5-point scale on binary properties. (Source: Eugene Yan, Hamel Husain — both strongly advocate binary labels where applicable)
+1. **Can you write `pass_criteria:` and `fail_criteria:` that crisply distinguish pass from fail?**
+   - YES → use binary. Don't force a 5-point scale on it.
+2. **Are there meaningful gradations beyond pass/fail — distinct enough that you can write evidence-bound level descriptors for 1, 3, and 5 that nobody would confuse?**
+   - YES → use 1-5 scale.
+   - NO → return to binary. A scale you can't crisply level-define is a binary dimension wearing scaled clothing.
+
+**Anti-pattern this catches:** putting "creativity" on a 1-5 scale when nobody can actually distinguish a 3 from a 4. Result: correlated, low-discriminative scores that look like signal but are noise. (Source: Eugene Yan, Hamel Husain — both strongly advocate binary labels where applicable.)
+
+**When using 1-5 scales: integer, not continuous, not 1-10.** LLMs are more reliable with categorical integer 1-5 scales than continuous scales or wider ranges. (Source: state-of-the-art consensus)
 
 **Explicit per-level definitions.** Every score level (1 through 5) gets a written description of what qualifies. Example:
 

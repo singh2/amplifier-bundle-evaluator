@@ -263,6 +263,47 @@ stages:
               - sut_output: {{sut_output}}
               - invariants_report: {{invariants_report}}
 
+      # ── Round-level synthesis ──────────────────────────────────────────────
+      # Compress per-scenario judge justifications into 3 top-impact
+      # takeaways with a concrete next-step action each. This is the
+      # bridge between scoring (what's wrong) and iteration (what to do
+      # about it). Non-fatal — if synthesis fails, the round still
+      # completes and the dashboard still renders without the takeaways
+      # panel.
+      - id: synthesize-takeaways
+        agent: evaluator:takeaway-synthesizer
+        parse_json: true
+        output: takeaways
+        on_error: continue
+        timeout: 1200
+        prompt: |
+          Synthesize the round's per-scenario judge results into the top 3
+          actionable takeaways. Each takeaway must:
+            - Name a failure pattern (≥2 scenarios cite similar evidence)
+            - Cite evidence from specific scenarios (scenario_id + quote)
+            - Propose ONE concrete action: prompt_fix | guardrail_addition | rubric_refinement
+
+          Apply the process from your agent prompt:
+            1. Group scenarios by lowest-scoring dimension
+            2. Within each group, identify repeating evidence patterns
+            3. Rank by (count × max-dimension-severity)
+            4. Take top 3 (allow up to 5 only if sub-clusters are clearly distinct)
+            5. Propose one concrete action per takeaway
+
+          If <5 scenarios or all scenarios pass cleanly, follow the edge-
+          case handling in your agent prompt — return `takeaways: []` with
+          a note under `observations`.
+
+          Return JSON matching the schema in your agent prompt:
+            {
+              "takeaways": [ { rank, pattern, impact, evidence, suggested_action, rationale }, ... ],
+              "observations": [ { note, scenario_id? }, ... ]
+            }
+
+          Inputs available in this step:
+          - rubric: {{eval_config.rubric}}
+          - all_results: {{all_results}}
+
       - id: write-results
         agent: evaluator:reporter
         parse_json: true
@@ -280,11 +321,28 @@ stages:
             - the resolved model triple (orchestrator_model, generator_model,
               judge_model) from eval_config.resolved_models.
 
+          **Actionable Takeaways (new in v1.1):**
+            - The takeaway-synthesizer step produced a `takeaways` object
+              (may be empty if synthesis was skipped or returned no
+              patterns — that's OK, treat as a no-op in that case).
+            - Include the full `takeaways` object as a top-level key in
+              `results.yaml` under `takeaways:`.
+            - Render a "Top Actionable Takeaways" panel at the top of
+              the Round Detail view in dashboard.html per the spec in
+              `agents/reporter.md` §View 3.
+            - If `takeaways.takeaways` is non-empty, surface the top 3
+              in the chat summary (see below).
+
           Present a human-readable summary in the chat:
             - Round N completed in MM:SS
             - X of Y scenarios PASS, Z FAIL (with verdicts)
             - Veto-driven failures called out separately
             - Top 3 dimension regressions vs the previous round (if any)
+            - **Top Actionable Takeaways** (if non-empty):
+                1. <pattern> — affects N/M scenarios, blocks <dim1, dim2>
+                   → <action_type>: <one-line summary of the suggested change>
+                2. ...
+                3. ...
             - Path to the regenerated dashboard
 
           Return a structured JSON object that downstream callers (the
@@ -296,6 +354,10 @@ stages:
               "verdict": "PASS|MARGINAL|FAIL",
               "dimension_scores": { "<key>": <float>, ... },
               "scenario_results": [ <per-scenario result row>, ... ],
+              "takeaways": {
+                "takeaways": [ ... ],
+                "observations": [ ... ]
+              } | null,
               "delta_vs_previous": {
                 "overall": <float>,
                 "dimensions": { "<key>": <float>, ... }
@@ -318,6 +380,7 @@ stages:
           Inputs available in this step:
           - eval_config: {{eval_config}}
           - all_results: {{all_results}}
+          - takeaways: {{takeaways}}
           - project_path: {{project_path}}
           - experiment_id: {{experiment_id}}
           - variant_id: {{variant_id}}

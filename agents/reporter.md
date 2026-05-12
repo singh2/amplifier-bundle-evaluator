@@ -94,7 +94,22 @@ Side-by-side comparison of any two rounds:
 
 #### View 3: Round Detail
 
-Detailed view of a single round:
+Detailed view of a single round. The view opens with the synthesized takeaways panel — the highest-leverage information for closing the loop between scoring and iteration — followed by the scenario table.
+
+- **Top Actionable Takeaways** (top of view, new in v1.1) — Synthesized from per-scenario justifications by `evaluator:takeaway-synthesizer`. Rendered as 3-5 cards, each:
+  - **Pattern title** (one line, bold) — e.g. "Output hallucinates statistics not in source"
+  - **Impact bar** — "Affects 8/30 scenarios across factuality, citation-accuracy"
+  - **Evidence** (collapsible) — list of scenario IDs with judge evidence quotes; each scenario ID is a hyperlink that drills into the Case Inspector for that scenario
+  - **Suggested action** — type tag in a colored pill (`prompt-fix` blue, `guardrail-addition` purple, `rubric-refinement` orange), followed by the concrete change as preformatted text
+  - **Copy button** — top-right; for `prompt-fix` and `guardrail-addition`, copies the `change` field to clipboard
+  - **Rationale** (collapsed by default) — the why-this-ranks-here paragraph from the synthesizer
+
+  **Empty states:**
+  - No takeaways and no observations → don't render the panel at all (no empty card)
+  - Empty takeaways but observations present → render a single muted panel: "No failure patterns detected this round" followed by the observations list
+  - Takeaways missing entirely (synthesizer was skipped or failed) → no panel; don't break the rest of the view
+
+  **Data source:** `eval/rounds/round-NN/results.yaml` top-level `takeaways:` key.
 
 - **Tab per round** — Select which round to inspect
 - **Scenario table** — All scenarios with their verdicts, overall scores, and per-dimension scores

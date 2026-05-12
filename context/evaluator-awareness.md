@@ -47,6 +47,32 @@ All of these are equivalent invocations and must be routed by state:
 | "add a scenario" / "add an edge case" | Delegate to `evaluator:scenario-generator` directly with the user's prompt + the new scenario type |
 | "compare two models" / "compare model triples" / "experiment with X vs Y" | Run `evaluator:recipes/run-experiment.yaml` (requires an experiment manifest under `eval/experiments/`) |
 | "what should I try next" / "propose experiments" | Delegate to `evaluator:experiment-proposer` in propose mode |
+| "calibrate the rubric" / "the scores don't match my judgment" / "is the judge right" / "verify the eval" / "the eval is wrong" / "review the rubric against my own scoring" | Run `evaluator:recipes/calibrate-rubric.yaml` (requires a completed round) |
+
+### The Calibration Loop (when judge and human disagree)
+
+The methodology's fundamental law: *"When human quality assessment and eval scores disagree, the eval is wrong. Fix the rubric, not the scores."*
+
+`recipes/calibrate-rubric.yaml` is the operational realization of this principle. Two modes:
+
+| Mode | When | Cost |
+|---|---|---|
+| `blind` | First calibration of a new rubric; scores hidden, user scores from scratch. Cleanest test. | Heaviest (user reads + scores) |
+| `disagreement` | Subsequent calibrations; judge scores visible, user marks agree/disagree per dimension. | Lighter |
+
+The recipe computes Spearman ρ (rank correlation) and Cohen's κ (chance-corrected categorical agreement). Targets: **ρ > 0.7 AND κ > 0.7 per dimension** (from `context/methodology.md` and standard inter-rater reliability practice, Landis & Koch 1977).
+
+Three possible verdicts:
+
+| Verdict | Trigger | What happens |
+|---|---|---|
+| `CALIBRATED` | All dimensions clear ρ > 0.7 AND κ > 0.7 | Report written; recipe stops; user can trust the eval |
+| `DRIFTING` | At least one dimension 0.6 < metric ≤ 0.7 | Report + proposed refinement; approval gate |
+| `MISCALIBRATED` | Any dimension ≤ 0.6, OR any binary pass/fail flip | Report + proposed refinement; approval gate |
+
+When the verdict is non-CALIBRATED, the `rubric-designer` agent is invoked in **refine mode** with the disagreement evidence and proposes minimal, evidence-bound rubric edits. The user approves or skips. Approval triggers a backup-and-write of `eval/rubric.yaml` (the old rubric is preserved as `rubric.yaml.bak.<verdict>.<timestamp>`).
+
+**Anti-pattern to avoid:** when the user says "this score is wrong," don't manually override the score. The recipe surfaces the disagreement as evidence and fixes the rubric. The next run-evals round produces correct scores from the refined rubric. *Scores are never adjusted post-hoc.*
 
 ## Eval Artifacts Layout
 

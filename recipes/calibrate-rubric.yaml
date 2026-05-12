@@ -1,0 +1,314 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# calibrate-rubric.yaml — Verify the eval matches your judgment, fix the rubric if not
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# Operationalizes the methodology principle:
+#   "When human quality assessment and eval scores disagree, the eval is wrong.
+#    Fix the rubric, not the scores."
+#
+# Run after a round of run-evals.yaml to verify that the judge's scores match
+# your own judgment of the outputs. If they don't, you get specific rubric
+# refinements you can accept or skip — never silent score overrides.
+#
+# Usage:
+#   amplifier tool invoke -B evaluator recipes operation=execute \
+#     recipe_path=@evaluator:recipes/calibrate-rubric.yaml \
+#     context='{"project_path": ".", "mode": "blind", "sample_size": 10}'
+#
+# Modes:
+#   blind         — scores hidden, you score from scratch. Cleanest test;
+#                   eliminates anchoring on the judge's reasoning. Recommended
+#                   for the first calibration of a new rubric.
+#   disagreement  — scores visible. You agree/disagree per dimension; faster
+#                   per scenario but anchored on the judge's view. Use for
+#                   subsequent calibrations once you're confident in the rubric.
+#
+# Prerequisites:
+#   - eval/rubric.yaml exists (cold start: run define-evals.yaml first)
+#   - At least one round of results under eval/rounds/round-NN/results.yaml
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: calibrate-rubric
+description: >
+  Verify the judge's scores match the user's judgment via blind or disagreement
+  review, compute Spearman ρ and Cohen's κ, and propose rubric refinements when
+  calibration falls below the > 0.7 target.
+version: "1.1.0"
+author: Evaluator Bundle
+tags: [evaluation, calibration, rubric, human-in-loop, methodology]
+
+context:
+  project_path:
+    description: Path to the project to calibrate
+    default: "."
+  mode:
+    description: >
+      "blind" hides judge scores so the user scores from scratch (cleanest);
+      "disagreement" shows judge scores so the user marks agree/disagree
+      (faster, anchored).
+    default: "blind"
+  round_id:
+    description: >
+      Which round to calibrate against (e.g., "round-05"). Empty = latest.
+    default: ""
+  sample_size:
+    description: How many scenarios to sample (10 recommended; 15+ for production)
+    default: 10
+
+stages:
+  - name: load-and-sample
+    description: Load eval context and pick the sample of scenarios to calibrate against
+    approval:
+      required: false
+    steps:
+      - id: load-context-and-sample
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: prep
+        timeout: 900
+        prompt: |
+          Load the eval context for calibration AND pick the sample of
+          scenarios — in a single pass, returning both:
+
+          1. Read `{{project_path}}/eval/rubric.yaml` — must exist. If missing,
+             return `{"error_class": "EVAL_NOT_DEFINED", "message": "..."}` and stop.
+          2. Determine the round to calibrate against:
+             - If `{{round_id}}` is non-empty, use it as-is.
+             - Otherwise, pick the latest round-NN directory under
+               `{{project_path}}/eval/rounds/`.
+             - If no rounds exist, return `{"error_class": "NO_ROUNDS",
+               "message": "Run run-evals.yaml at least once before calibrating."}`
+               and stop.
+          3. Read `{{project_path}}/eval/rounds/<round_id>/results.yaml` —
+             the per-scenario judge results for the chosen round.
+          4. Pick {{sample_size}} scenarios using the strategy below.
+
+          **Sampling strategy depends on mode:**
+
+          mode = "blind":
+            Stratified random sample across categories. Aim for
+            representative coverage: ~60% from representative scenarios,
+            ~25% from edge, ~15% from adversarial (matching the
+            scenario-generator's coverage matrix). If categories are
+            unbalanced, sample proportionally to what exists in the round.
+
+          mode = "disagreement":
+            Sort by `(judge_confidence × |overall_score - round_mean|)` —
+            i.e., scenarios where the judge was confident AND scored far
+            from the round's mean. These are the highest-stakes calls.
+            Take the top {{sample_size}}.
+
+          For each sampled scenario, capture:
+          - scenario_id
+          - scenario_prompt (the SUT prompt that was evaluated)
+          - output_artifacts (the list from the result row, with relative paths)
+          - judge_result (full judge output for this scenario from results.yaml)
+
+          Inputs available:
+          - mode: {{mode}}
+          - sample_size: {{sample_size}}
+          - project_path: {{project_path}}
+          - round_id: {{round_id}}
+
+          Return a single JSON object:
+            {
+              "calibration_context": {
+                "rubric": <full rubric.yaml>,
+                "round_id": "round-05",
+                "round_dir": "/abs/path/to/eval/rounds/round-05/",
+                "round_results": <full results.yaml>,
+                "scorecard_path": "/abs/path/to/eval/scorecard.csv"
+              },
+              "sample": [ { scenario_id, scenario_prompt, output_artifacts, judge_result }, ... ]
+            }
+
+  - name: collect-judgments
+    description: >
+      Present the sample to the user and collect their judgments. Interactive
+      step driven by the calibration-helper agent.
+    approval:
+      required: false
+    steps:
+      - id: present-and-collect
+        agent: evaluator:calibration-helper
+        parse_json: true
+        output: human_judgments
+        timeout: 3600   # generous — depends on user reading time
+        prompt: |
+          Present the {{sample_size}} sampled scenarios to the user in
+          {{mode}} mode and collect their judgments. Follow your agent
+          prompt's process exactly:
+
+          1. Present mode banner + rubric + N scenarios in a single message
+          2. Include the response template for the user to fill in
+          3. Parse and validate the user's reply
+          4. Return structured judgments
+
+          Inputs available:
+          - mode: {{mode}}
+          - round_dir: {{prep.calibration_context.round_dir}}
+          - sample: {{prep.sample}}
+          - rubric: {{prep.calibration_context.rubric}}
+
+          Return the structured judgments per your output schema.
+
+  - name: analyze-calibration
+    description: Compute ρ and κ, identify disagreements, write the report, present the verdict
+    approval:
+      required: false
+    steps:
+      - id: compute-metrics
+        agent: evaluator:calibration-analyzer
+        parse_json: true
+        output: calibration
+        timeout: 1200
+        prompt: |
+          Compute Spearman ρ and Cohen's κ between human and judge scores,
+          identify disagreements, write `calibration-report.html` into the
+          round directory, and return the structured verdict.
+
+          Follow your agent prompt's process exactly. Show your work on ρ
+          and κ — the user must be able to audit the math.
+
+          After computing and writing the report, present a concise chat
+          summary to the user before returning:
+
+            🎯 Calibration verdict: <CALIBRATED|DRIFTING|MISCALIBRATED>
+
+            Per-dimension agreement (target: ρ > 0.7 AND κ > 0.7):
+              <table — one row per dimension —
+               columns: dimension, ρ, κ, interpretation, target met>
+
+            Disagreements: <N> of <sample_size × num_dimensions> pairs flagged.
+
+            Full report: <calibration-report.html path>
+
+          Then, per verdict:
+            CALIBRATED   → "The judge's scores match your judgment within
+                            the > 0.7 target. You can trust the eval. Run
+                            another round of run-evals.yaml when ready."
+            DRIFTING     → "The judge is borderline (0.6 < metric ≤ 0.7
+                            on at least one dimension). Proceeding to
+                            propose rubric refinements — you'll approve
+                            or skip them in the next stage."
+            MISCALIBRATED → "The judge disagrees with your judgment
+                            beyond the > 0.7 target. Proceeding to propose
+                            rubric refinements based on the disagreement
+                            evidence — you'll approve or skip them."
+
+          Inputs available:
+          - round_dir: {{prep.calibration_context.round_dir}}
+          - rubric: {{prep.calibration_context.rubric}}
+          - human_judgments: {{human_judgments}}
+
+          Return the calibration JSON per your output schema:
+            { verdict, metrics, disagreements, report_path, refinement_input }
+
+  - name: propose-refinements
+    description: >
+      If miscalibrated or drifting, invoke the rubric-designer in refine
+      mode with the calibration evidence and propose specific rubric
+      edits. The user approves or skips the proposed change in the
+      approval gate.
+    approval:
+      required: true
+      prompt: |
+        Review the proposed rubric refinement above. Approve to apply
+        the refinement (the current rubric will be backed up to
+        `rubric.yaml.bak.<verdict>.<timestamp>` before being replaced).
+        Deny to stop here — the calibration report and disagreement
+        evidence remain in the round folder for your manual review.
+    steps:
+      - id: propose-refinement
+        agent: evaluator:rubric-designer
+        condition: "'{{calibration.verdict}}' != 'CALIBRATED'"
+        parse_json: true
+        output: proposed_rubric
+        timeout: 1800
+        prompt: |
+          You are operating in **refine mode**. The calibration-analyzer
+          identified that the current rubric does not match the user's
+          judgment, and produced structured evidence of where it fails.
+
+          Your task: propose minimal, evidence-bound refinements to the
+          rubric that would resolve the disagreements. Apply the Two-
+          Question Test rigorously — refining toward binary when a
+          dimension has crisp pass/fail criteria, refining level
+          descriptors when distinctions are blurry, splitting dimensions
+          when one is doing too much work, adding disqualifiers when
+          they would have caught the disagreements.
+
+          After producing the proposed rubric, present a concise summary
+          to the user (this displays BEFORE the approval gate fires):
+
+            🔧 Proposed Rubric Refinement
+            Verdict: <verdict>
+
+            Summary of changes:
+              <diff_summary>
+
+            Evidence-addressed (per disagreement):
+              <bulleted list from evidence_addressed, each linking back
+               to a specific scenario_id from the calibration report>
+
+            Full proposed rubric: <inline YAML preview, scrollable>
+
+          Inputs available:
+          - current_rubric: {{prep.calibration_context.rubric}}
+          - verdict: {{calibration.verdict}}
+          - metrics: {{calibration.metrics}}
+          - disagreements: {{calibration.disagreements}}
+          - refinement_input: {{calibration.refinement_input}}
+
+          Return JSON:
+            {
+              "proposed_rubric": <full refined rubric.yaml structure>,
+              "diff_summary": "<one-paragraph description of what changed and why>",
+              "evidence_addressed": [
+                { "disagreement_index": 0, "rationale": "..." }
+              ]
+            }
+
+          Important: minimal change. Don't redesign the whole rubric.
+          Touch only the dimensions implicated by the disagreement
+          evidence. Preserve everything else verbatim.
+
+  - name: apply-refinement
+    description: >
+      Apply the approved rubric refinement. Backs up the current rubric to
+      rubric.yaml.bak before overwriting.
+    approval:
+      required: false
+    steps:
+      - id: write-refined-rubric
+        agent: evaluator:rubric-designer
+        condition: "'{{calibration.verdict}}' != 'CALIBRATED'"
+        timeout: 300
+        prompt: |
+          The user approved the proposed rubric refinement at the previous
+          stage's approval gate. Apply it now:
+
+          1. Back up `{{project_path}}/eval/rubric.yaml` to
+             `{{project_path}}/eval/rubric.yaml.bak.{{calibration.verdict}}.<ISO timestamp>`
+             — keep one backup per refinement so the user can roll back.
+          2. Write `{{proposed_rubric.proposed_rubric}}` to
+             `{{project_path}}/eval/rubric.yaml`.
+          3. Report to the user:
+             - Path to the backup
+             - One-paragraph summary of what changed: {{proposed_rubric.diff_summary}}
+             - Next step: "Run `recipes/run-evals.yaml` again — the refined
+               rubric will be in effect. Then re-calibrate to verify the
+               refinement actually closed the gap."
+
+          Inputs available:
+          - project_path: {{project_path}}
+          - calibration: {{calibration}}
+          - proposed_rubric: {{proposed_rubric}}
+
+outputs:
+  # The full calibration verdict for downstream callers
+  - name: calibration
+    value: "{{calibration}}"
+  # The proposed rubric (may be null if calibrated and no refinement was proposed)
+  - name: proposed_rubric
+    value: "{{proposed_rubric}}"

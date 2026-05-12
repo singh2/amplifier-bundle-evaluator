@@ -333,6 +333,28 @@ stages:
             - If `takeaways.takeaways` is non-empty, surface the top 3
               in the chat summary (see below).
 
+          **Output Artifact Rendering (new in v1.1):**
+            For each scenario, scan `{{eval_config.round_dir}}/outputs/<scenario_id>/`
+            and populate `output_artifacts: []` on the per-scenario result
+            row in `results.yaml`. Each entry:
+              - `path` — relative to `round_dir` (e.g., `outputs/edge-04/slide.png`)
+              - `content_type` — detected from file extension per the table
+                in `agents/reporter.md` §Output Artifact Rendering
+              - `role` — `primary` for the first file alphabetically (or the
+                file matching `system_under_test.primary_output_pattern` if
+                set in `eval/config.yaml`); `auxiliary` for the rest
+              - `size_bytes` — file size in bytes
+
+            The dashboard's Case Inspector (View 4) renders the primary
+            artifact embedded next to the prompt and scores, per the
+            renderer rules in `agents/reporter.md` §Output Artifact Rendering.
+            The Variant Matrix (View 5) reuses `output_artifacts[primary]`
+            for thumbnails.
+
+            Empty directory or SUT failure → `output_artifacts: []`. The
+            dashboard renders a placeholder card using `execution_status`
+            from the result row.
+
           Present a human-readable summary in the chat:
             - Round N completed in MM:SS
             - X of Y scenarios PASS, Z FAIL (with verdicts)

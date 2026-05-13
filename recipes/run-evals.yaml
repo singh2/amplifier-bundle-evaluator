@@ -135,19 +135,22 @@ stages:
           Iterate over each scenario, run SUT, and judge output.
         steps:
           - id: read-scenario
+            agent: evaluator:repo-scanner
+            parse_json: true
             output: current_scenario
             timeout: 600
             prompt: |
               Read the scenario YAML at {{scenario_path}} and parse it. Return
               the parsed scenario object (all fields under `scenario:` plus the
-              top-level `id`, `name`, `category`, `purpose`, `input`, etc.).
+              top-level `id`, `name`, `category`, `purpose`, `input`, etc.) as
+              a JSON object.
 
               Inputs available in this step:
               - scenario_path: {{scenario_path}}
 
           - id: run-sut
             type: recipe
-            recipe: evaluator:recipes/internal/run-sut-recipe.yaml
+            recipe: "@evaluator:recipes/internal/run-sut-recipe.yaml"
             condition: "{{eval_config.system_under_test.type}} == 'recipe'"
             output: sut_output
             on_error: continue
@@ -192,7 +195,8 @@ stages:
               - allow_command: {{eval_config.system_under_test.allow_command | default(false)}}
 
           - id: run-invariants
-            condition: "{{eval_config.invariants_runner}} != null"
+            agent: foundation:modular-builder
+            condition: "'{{eval_config.invariants_runner}}' != ''"
             output: invariants_report
             on_error: continue
             timeout: 600

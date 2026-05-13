@@ -1,0 +1,205 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# pairwise.yaml — Head-to-head comparison strategy
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# Instead of absolute scoring, the judge sees TWO outputs for the same
+# scenario and picks a winner. Pairwise judgments are empirically more
+# reliable than absolute scores for relative quality (humans and LLMs are
+# both better at "is A better than B?" than "rate this 1-5").
+#
+# Bias controls baked in:
+#   1. Position bias is checked by running the comparison TWICE with the
+#      positions swapped (A-vs-B, then B-vs-A). Same winner both ways =
+#      trust the verdict. Different winner = "too close to call".
+#   2. Verbosity bias: judge MUST be reminded that length ≠ quality.
+#   3. Self-enhancement: the cross-vendor adversarial pairing rule applies
+#      — the pairwise judge family must differ from BOTH generator families.
+#
+# This strategy is consumed by recipes/run-head-to-head.yaml (named pair
+# only — tournament mode is deferred to v1.2).
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: pairwise-strategy
+description: Head-to-head pairwise comparison with position-bias control
+version: "1.1.0"
+author: Evaluator Bundle
+tags: [evaluation, judge, strategy, pairwise, head-to-head]
+
+context:
+  rubric: ""             # required — the evaluation rubric (YAML content)
+  scenario: ""           # required — the scenario being evaluated
+  variant_a_id: ""       # required — id of variant A (for labeling, not for the judge)
+  variant_b_id: ""       # required — id of variant B (for labeling, not for the judge)
+  output_a: ""           # required — variant A's output for this scenario
+  output_b: ""           # required — variant B's output for this scenario
+  judge_model: "gpt-4o"  # optional — model used for pairwise judging
+
+stages:
+  - name: pairwise-judge
+    description: Run pairwise comparison twice with position swap, then reconcile
+    steps:
+      # ── Pass 1: A first, B second ──
+      - id: judge-ab
+        agent: evaluator:judge
+        parse_json: true
+        output: pass_ab
+        timeout: 1800
+        prompt: |
+          You are operating in **pairwise mode**. Below are TWO outputs for
+          the same scenario. Read the scenario, read both outputs, then
+          decide which output is better — overall and per rubric dimension —
+          with evidence-based reasoning.
+
+          Apply justification-before-score rigorously: write the comparative
+          reasoning FIRST, then state the winner.
+
+          BIAS REMINDERS:
+            - Length does NOT equal quality. A concise correct answer beats
+              a verbose wrong one. Penalize verbosity that does not add
+              substantive value.
+            - Position does NOT equal preference. You are seeing OUTPUT 1
+              first and OUTPUT 2 second. That order is arbitrary — the
+              recipe will run this comparison again with positions swapped
+              and require the same winner. Do not let order influence you.
+            - Citations do NOT equal accuracy. Verify claims against the
+              scenario specification or the SUT prompt; never trust a
+              citation without checking it.
+            - Anchor on the rubric, not on either output's polish.
+
+          SCENARIO:
+          {{scenario}}
+
+          RUBRIC (for reference — the dimensions that matter):
+          {{rubric}}
+
+          OUTPUT 1 (variant: {{variant_a_id}}):
+          {{output_a}}
+
+          OUTPUT 2 (variant: {{variant_b_id}}):
+          {{output_b}}
+
+          Return JSON in this exact shape:
+
+          {
+            "overall_winner": "OUTPUT_1" | "OUTPUT_2" | "TIE",
+            "overall_reasoning": "<2-4 sentences citing specific evidence from both>",
+            "dimension_winners": [
+              {
+                "dimension_key": "<from rubric>",
+                "winner": "OUTPUT_1" | "OUTPUT_2" | "TIE",
+                "margin": "decisive" | "modest" | "marginal",
+                "reasoning": "<one or two sentences citing evidence>",
+                "output_1_evidence": ["..."],
+                "output_2_evidence": ["..."]
+              }
+            ],
+            "confidence": "high" | "medium" | "low",
+            "notes": "<optional — flag anything weird, e.g. one output is empty>"
+          }
+
+          You will not see who produced OUTPUT_1 or OUTPUT_2 beyond their
+          variant ids. That is intentional — judge the outputs, not the brands.
+
+      # ── Pass 2: B first, A second (position swap) ──
+      - id: judge-ba
+        agent: evaluator:judge
+        parse_json: true
+        output: pass_ba
+        timeout: 1800
+        prompt: |
+          You are operating in **pairwise mode**. Same task as before but
+          the outputs are presented in the OPPOSITE order. This pass exists
+          purely to control for position bias. The recipe will compare your
+          verdict here against the previous pass — if they agree, the verdict
+          is trustworthy; if they disagree, the comparison is flagged as
+          "too close to call".
+
+          Read the scenario, read both outputs, then decide which is better
+          with the same justification-before-score discipline.
+
+          BIAS REMINDERS:
+            - Length does NOT equal quality.
+            - Position does NOT equal preference.
+            - Citations do NOT equal accuracy.
+
+          SCENARIO:
+          {{scenario}}
+
+          RUBRIC:
+          {{rubric}}
+
+          OUTPUT 1 (variant: {{variant_b_id}}):
+          {{output_b}}
+
+          OUTPUT 2 (variant: {{variant_a_id}}):
+          {{output_a}}
+
+          Return JSON in the exact same shape as the previous pass.
+
+      # ── Reconcile the two passes ──
+      - id: reconcile
+        agent: evaluator:judge
+        parse_json: true
+        output: pairwise_verdict
+        timeout: 600
+        prompt: |
+          You ran two pairwise passes with positions swapped:
+
+          Pass AB (variant_a in position 1, variant_b in position 2):
+          {{pass_ab}}
+
+          Pass BA (variant_b in position 1, variant_a in position 2):
+          {{pass_ba}}
+
+          **Reconcile** the two passes into a single trustworthy verdict.
+
+          Translation:
+            - Pass AB: OUTPUT_1 means variant_a, OUTPUT_2 means variant_b
+            - Pass BA: OUTPUT_1 means variant_b, OUTPUT_2 means variant_a
+
+          For each comparison (overall and per dimension):
+            1. Translate both passes to the variant-name space ({{variant_a_id}} | {{variant_b_id}} | TIE).
+            2. If both passes agree on the same variant winner (or both say TIE):
+               → final_winner = that variant (or TIE); position_consistent = true.
+            3. If the passes disagree (one picks A, the other picks B; or one
+               picks a variant, the other picks TIE):
+               → final_winner = "TOO_CLOSE_TO_CALL"; position_consistent = false.
+               This is itself a finding — it means position bias is influencing
+               the judge's reasoning, and neither output is clearly better.
+
+          Return JSON in this exact shape:
+
+          {
+            "scenario_id": "<from scenario>",
+            "variant_a_id": "{{variant_a_id}}",
+            "variant_b_id": "{{variant_b_id}}",
+            "overall": {
+              "winner": "{{variant_a_id}}" | "{{variant_b_id}}" | "TIE" | "TOO_CLOSE_TO_CALL",
+              "position_consistent": true | false,
+              "reasoning": "<synthesis of both passes' reasoning>"
+            },
+            "dimensions": [
+              {
+                "dimension_key": "...",
+                "winner": "{{variant_a_id}}" | "{{variant_b_id}}" | "TIE" | "TOO_CLOSE_TO_CALL",
+                "position_consistent": true | false,
+                "ab_pass_winner": "...",
+                "ba_pass_winner": "...",
+                "margin": "decisive" | "modest" | "marginal" | "n/a",
+                "reasoning": "<synthesis>"
+              }
+            ],
+            "passes": {
+              "ab": {{pass_ab}},
+              "ba": {{pass_ba}}
+            },
+            "metadata": {
+              "judge_model": "{{judge_model}}",
+              "strategy": "pairwise",
+              "bias_check": "position-swap (A/B, B/A)"
+            }
+          }
+
+          Honest about disagreement: a flagged "TOO_CLOSE_TO_CALL" is more
+          valuable than a fake confident verdict. It tells the user the
+          comparison itself isn't clean.

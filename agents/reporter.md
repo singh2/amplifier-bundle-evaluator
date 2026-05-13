@@ -160,6 +160,37 @@ Rendered when the round has `experiment_id` set (i.e., produced by `run-experime
 
 **Empty cells (verdict: ERROR):** rendered with status-error purple fill (`--status-error`) and the error_class as the cell label. Hover still shows the SUT prompt that was attempted.
 
+### View 6: Head-to-Head (named pair comparison)
+
+Rendered as a **standalone HTML report** at `eval/head-to-head/<output_name>-<timestamp>.html`, produced by `recipes/run-head-to-head.yaml`. Not a tab in `dashboard.html` — pairwise reports stand alone so users can share a specific comparison link without exposing the whole dashboard.
+
+Answers the question: *"Which variant wins, when, and why?"* This is the empirically-stronger alternative to absolute scoring for relative quality questions.
+
+**Required sections, in order:**
+
+1. **Header** — output_name, both variants' model triples (orchestrator + generator + judge_for_pairwise), pairwise judge model + family, timestamp, total scenarios compared, **position-bias rate** as a status pill (`green ≤10%` | `yellow 10–20%` | `red >20%`). The position-bias rate is `count(TOO_CLOSE_TO_CALL) / total` — when it exceeds 20%, the comparison itself is unreliable and the user needs to see that prominently.
+
+2. **Headline Verdict** — one of:
+   - "`{{variant_a.id}}` wins {n}/{N} comparisons (xx%)"
+   - "`{{variant_b.id}}` wins {n}/{N} comparisons (xx%)"
+   - "Comparison inconclusive — TIE or position-flips dominate"
+
+3. **When Does Each Win? (pattern synthesis)** — the headline paragraph. Bulleted patterns identified across pairwise reasoning, each with 2–3 evidence quotes citing specific scenarios. This is the section the user reads first; everything below is supporting evidence.
+
+4. **Win Rate by Dimension** — table. Columns: dimension, `{{variant_a.id}}` wins, `{{variant_b.id}}` wins, TIE, TOO_CLOSE_TO_CALL, `{{variant_a.id}}` win-rate. Sortable by win-rate. Uses tabular-nums per DESIGN §typography.
+
+5. **Win Rate by Scenario Archetype** — table. Rows: representative / edge / adversarial. Same columns as above.
+
+6. **Per-Scenario Verdicts** — table of every shared scenario with overall winner, dimension breakdown as a compact heatmap (rows = dimensions, color-coded by winner), and a link to the pairwise reasoning detail below.
+
+7. **Pairwise Reasoning Detail** (one per scenario, expandable) — both pass verdicts (A-B and B-A), the reconciliation, and **both outputs' artifacts rendered side-by-side** per the §Output Artifact Rendering rules. The user can see both outputs and the judge's comparative reasoning in one place — the canonical artifact for "did the judge get this right?"
+
+**Anti-slop pre-flight** applies the same 24-pattern catalog from `design/DESIGN.md` §9 that `dashboard.html` does — no rounded-card-plus-left-border, no stock gradients, no emoji as icons, tabular-nums on metrics tables. Block-severity findings halt generation with a stub report; warn/info findings render with a banner.
+
+**TOO_CLOSE_TO_CALL cells** are rendered with the `--status-warn` token (yellow) — distinct from clear winners (`--status-success` green for the winning variant) and TIEs (neutral). Hovering a TOO_CLOSE_TO_CALL cell shows the position-bias explanation: "Pass AB declared X; Pass BA declared Y. Position bias flipped the verdict."
+
+**Cross-vendor judge check** is enforced upstream by `recipes/run-head-to-head.yaml`'s load-and-validate stage — the recipe refuses to start if the pairwise judge's family matches either variant's generator family. The Head-to-Head report can therefore assume cross-vendor judging and display "✓ cross-vendor" in the header as a confirmation, not a question.
+
 ### Hover-prompt affordance (all views)
 
 Every cell that has a captured `sut_prompt` (Round Detail, Case Inspector, Variant Matrix) must expose it on hover. Tooltip styling:

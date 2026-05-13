@@ -1,0 +1,279 @@
+# ──────────────────────────────────────────────────────────────────────────────
+# run-head-to-head.yaml — Named-pair pairwise comparison between two variants
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# Compares two variants that have already been run (via run-evals or
+# run-experiment) using pairwise judging — the empirically more reliable
+# alternative to absolute scoring for *relative* quality questions.
+#
+# Answers the question: "Which is better, when, and why?"
+#
+# Usage:
+#   amplifier tool invoke -B evaluator recipes operation=execute \
+#     recipe_path=@evaluator:recipes/run-head-to-head.yaml \
+#     context='{
+#       "project_path": ".",
+#       "variant_a_results": "eval/rounds/round-05/experiment-2026-05-image-models/variant-gpt-image-2/results.yaml",
+#       "variant_b_results": "eval/rounds/round-05/experiment-2026-05-image-models/variant-nano-banana/results.yaml",
+#       "pairwise_judge_model": "claude-opus-4-7",
+#       "output_name": "gpt-image-2-vs-nano-banana"
+#     }'
+#
+# Prerequisites:
+#   - Both variants have been run on the same scenario set (intersection is used).
+#   - The pairwise_judge_model family must differ from BOTH variants'
+#     generator_model families (adversarial pairing rule extended to pairwise).
+#
+# Scope (v1.1):
+#   - Named pair only — exactly two variants per invocation.
+#   - Tournament mode (round-robin across N variants) deferred to v1.2.
+# ──────────────────────────────────────────────────────────────────────────────
+
+name: run-head-to-head
+description: >
+  Run pairwise comparison between two named variants on a shared scenario set,
+  aggregate win rates by archetype and dimension, and produce a Head-to-Head
+  HTML report answering "which variant wins, when, and why."
+version: "1.1.0"
+author: Evaluator Bundle
+tags: [evaluation, pairwise, head-to-head, comparison, experiment]
+
+context:
+  project_path:
+    description: Path to the project
+    default: "."
+  variant_a_results:
+    description: >
+      Path to variant A's results.yaml (relative to project_path or absolute).
+      Typically `eval/rounds/round-NN/experiment-XXX/variant-A/results.yaml`.
+  variant_b_results:
+    description: Path to variant B's results.yaml.
+  pairwise_judge_model:
+    description: >
+      Model that runs the pairwise judge. Must be cross-family from BOTH
+      generators (adversarial pairing rule). The recipe hard-errors if not.
+    default: "claude-opus-4-7"
+  output_name:
+    description: >
+      Filename stem for the output report. Final path:
+      eval/head-to-head/<output_name>-<timestamp>.html
+    default: "h2h"
+
+stages:
+  - name: load-and-validate
+    description: >
+      Load both variants' results, compute the shared scenario set, validate
+      the adversarial-pairing rule for the pairwise judge.
+    approval:
+      required: false
+    steps:
+      - id: load-and-validate
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: h2h_context
+        timeout: 900
+        prompt: |
+          Load the head-to-head comparison context. Specifically:
+
+          1. Resolve and read both results paths. If either is missing, return
+             `{"error_class": "RESULTS_MISSING", "message": "..."}` and stop.
+             - {{project_path}}/{{variant_a_results}}
+             - {{project_path}}/{{variant_b_results}}
+
+          2. Read the rubric: {{project_path}}/eval/rubric.yaml
+
+          3. Extract the variant identities from the results. Each results.yaml
+             carries `config.orchestrator_model`, `config.generator_model`,
+             `config.judge_model`, plus `variant_id` and `experiment_id` on
+             each scenario row. Validate that BOTH files have consistent
+             variant_id (one each — if either has mixed variant_ids, return
+             `{"error_class": "MIXED_VARIANT", "message": "..."}` and stop).
+
+          4. Compute the shared scenario set — intersection of scenario_ids
+             present in BOTH results. If empty, return
+             `{"error_class": "NO_SHARED_SCENARIOS", "message": "..."}` and stop.
+
+          5. Validate the adversarial-pairing rule for `{{pairwise_judge_model}}`:
+             - Determine model family per the family table in
+               `docs/EXPERIMENT_FORMAT.md` (anthropic / openai / google).
+             - The pairwise judge family MUST differ from BOTH variant generator
+               families. If it matches either, return
+               `{"error_class": "AdversarialPairingViolation",
+                 "message": "pairwise_judge_model <X> shares family <Y> with
+                             variant_<A|B>'s generator_model <Z>"}` and stop.
+
+          Return JSON:
+            {
+              "rubric": <full rubric.yaml>,
+              "variant_a": {
+                "id": "<variant_id>",
+                "orchestrator_model": "...",
+                "generator_model": "...",
+                "family": "anthropic|openai|google",
+                "results_path": "<absolute>",
+                "scenarios": [ { scenario_id, sut_prompt, output_artifacts, ... } ]
+              },
+              "variant_b": { <same shape> },
+              "pairwise_judge_model": "{{pairwise_judge_model}}",
+              "pairwise_judge_family": "...",
+              "shared_scenarios": [ "scenario_id_1", "..." ],
+              "output_path": "{{project_path}}/eval/head-to-head/{{output_name}}-<ISO>.html"
+            }
+
+  - name: pairwise-compare
+    description: For each shared scenario, run the pairwise strategy
+    approval:
+      required: false
+    steps:
+      - id: compare-each-scenario
+        foreach: "{{h2h_context.shared_scenarios}}"
+        as: scenario_id
+        collect: pairwise_verdicts
+        prompt: |
+          Iterate over each shared scenario and run pairwise comparison.
+        steps:
+          - id: run-pairwise
+            type: recipe
+            recipe: evaluator:recipes/strategies/pairwise.yaml
+            output: pairwise_verdict
+            on_error: continue
+            timeout: 3600   # two judge passes plus reconciliation
+            step_context:
+              rubric: "{{h2h_context.rubric}}"
+              scenario: "{{scenario_id}}"     # the recipe gets the id; full scenario data is in context
+              variant_a_id: "{{h2h_context.variant_a.id}}"
+              variant_b_id: "{{h2h_context.variant_b.id}}"
+              output_a: "{{h2h_context.variant_a.scenarios | selectattr('scenario_id', '==', scenario_id) | first}}"
+              output_b: "{{h2h_context.variant_b.scenarios | selectattr('scenario_id', '==', scenario_id) | first}}"
+              judge_model: "{{h2h_context.pairwise_judge_model}}"
+
+  - name: aggregate-and-report
+    description: >
+      Aggregate pairwise verdicts into win-rate tables by archetype and
+      dimension, synthesize the "when does each variant win, and why"
+      pattern paragraph, write the Head-to-Head HTML report.
+    approval:
+      required: false
+    steps:
+      - id: write-head-to-head-report
+        agent: evaluator:reporter
+        parse_json: true
+        output: h2h_summary
+        timeout: 1800
+        prompt: |
+          Generate the Head-to-Head report. Two responsibilities:
+
+          ## A. Aggregate the pairwise verdicts
+
+          For each comparison axis (overall + each rubric dimension):
+
+          1. **Win counts** — count of (variant_a wins, variant_b wins,
+             TIE, TOO_CLOSE_TO_CALL) across all scenarios.
+          2. **Win rate** — variant_a_wins / total (excluding TOO_CLOSE_TO_CALL
+             from the denominator — those are dropped because the position-
+             swap check failed, indicating the comparison itself is unreliable).
+          3. **Position-bias rate** — count(TOO_CLOSE_TO_CALL) / total. A
+             rate above 20% is itself a finding — the pairwise judge is
+             struggling with this comparison and the user should know.
+
+          For win-rate by archetype, partition by scenario category
+          (representative / edge / adversarial) and produce the same counts
+          per partition.
+
+          ## B. Synthesize the "when and why" pattern
+
+          Read the pairwise reasoning across all scenarios. Identify
+          **patterns** (≥2 scenarios show the same root cause):
+            - "<variant_a_id> wins when X" — pattern + evidence (2-3 quotes)
+            - "<variant_b_id> wins when Y" — pattern + evidence (2-3 quotes)
+            - "Comparison is unreliable when Z" — for the TOO_CLOSE_TO_CALL cases
+
+          This synthesis is the headline of the report — it answers the
+          user's actual question: "which is better, when, and why?"
+
+          ## C. Write the report HTML
+
+          Write `{{h2h_context.output_path}}` as a standalone HTML file
+          styled per `design/DESIGN.md` (same tokens as `dashboard.html`).
+          Required sections, in order:
+
+          1. **Header** — output_name, both variants' model triples, pairwise
+             judge model, timestamp, total scenarios compared, position-bias
+             rate as a status pill (green ≤10%, yellow 10-20%, red >20%)
+
+          2. **Headline Verdict** — one of:
+             - "<variant_a_id> wins {n}/{N} comparisons (xx%)"
+             - "<variant_b_id> wins {n}/{N} comparisons (xx%)"
+             - "Comparison inconclusive — TIE or position-flips dominate"
+             Where <variant_a_id> and <variant_b_id> come from
+             h2h_context.variant_a.id and h2h_context.variant_b.id.
+
+          3. **When Does Each Win? (pattern synthesis from B)** — the
+             headline paragraph. Bulleted patterns with evidence quotes.
+
+          4. **Win Rate by Dimension** — table. Columns: dimension,
+             variant_a wins, variant_b wins, TIE, TOO_CLOSE_TO_CALL,
+             variant_a win-rate. Sortable by win-rate.
+
+          5. **Win Rate by Scenario Archetype** — table. Rows: representative
+             / edge / adversarial. Same columns as above.
+
+          6. **Per-Scenario Verdicts** — table of every scenario with its
+             overall winner, the dimension breakdown as a compact heatmap
+             (rows = dimensions, color-coded by winner), and a link to
+             the pairwise reasoning detail.
+
+          7. **Pairwise Reasoning Detail** (one per scenario, expandable) —
+             both passes' raw verdicts, the reconciliation, and both outputs'
+             artifacts rendered side-by-side per the §Output Artifact
+             Rendering rules in `agents/reporter.md`.
+
+          Apply the same DESIGN.md §9 anti-pattern pre-flight as `dashboard.html` —
+          no rounded-card-plus-left-border, no stock gradients, no emoji as icons,
+          tabular-nums for the metrics tables.
+
+          ## Inputs
+
+          - h2h_context: {{h2h_context}}
+          - pairwise_verdicts: {{pairwise_verdicts}}
+
+          ## Return JSON
+
+          {
+            "report_path": "<absolute>",
+            "headline": "<one-line summary>",
+            "win_counts": {
+              "overall": { "<variant_a_id>": N, "<variant_b_id>": M, "tie": K, "too_close_to_call": L },
+              "by_dimension": { "<dim_key>": { ... } },
+              "by_archetype": { "representative": { ... }, "edge": { ... }, "adversarial": { ... } }
+            },
+            "position_bias_rate": 0.12,
+            "patterns": [
+              { "winner": "<variant_id>", "pattern": "...", "evidence": [ { "scenario_id": "...", "quote": "..." } ] }
+            ]
+          }
+
+          After writing the report, present a concise chat summary:
+
+            Head-to-Head: <variant_a_id> vs <variant_b_id>
+            Pairwise judge: {{pairwise_judge_model}} (cross-vendor ✓)
+
+            Headline: <one line>
+
+            When does each win?
+              • <variant_a.id>: <pattern>
+              • <variant_b.id>: <pattern>
+              • (Unreliable on: <pattern>, if any)
+
+            Win rate by archetype:
+              representative: <variant_a> NN% — <variant_b> MM%
+              edge:           <variant_a> NN% — <variant_b> MM%
+              adversarial:    <variant_a> NN% — <variant_b> MM%
+
+            Position-bias rate: <rate>% (target: <10%)
+
+            Full report: <output_path>
+
+outputs:
+  - name: head_to_head
+    value: "{{h2h_summary}}"

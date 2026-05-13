@@ -46,6 +46,7 @@ All of these are equivalent invocations and must be routed by state:
 | "improve my rubric" / "edit dimensions" | Delegate to `evaluator:rubric-designer` directly with the user's specific change |
 | "add a scenario" / "add an edge case" | Delegate to `evaluator:scenario-generator` directly with the user's prompt + the new scenario type |
 | "compare two models" / "compare model triples" / "experiment with X vs Y" | Run `evaluator:recipes/run-experiment.yaml` (requires an experiment manifest under `eval/experiments/`) |
+| "which is better, X or Y" / "head-to-head between X and Y" / "pairwise compare X and Y" / "X vs Y, when does each win" | Run `evaluator:recipes/run-head-to-head.yaml` (requires both variants already run on the same scenarios) |
 | "what should I try next" / "propose experiments" | Delegate to `evaluator:experiment-proposer` in propose mode |
 | "calibrate the rubric" / "the scores don't match my judgment" / "is the judge right" / "verify the eval" / "the eval is wrong" / "review the rubric against my own scoring" | Run `evaluator:recipes/calibrate-rubric.yaml` (requires a completed round) |
 

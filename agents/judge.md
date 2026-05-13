@@ -97,6 +97,41 @@ When operating as an adversarial critic:
 4. **Be thorough and skeptical** — Check edge cases, verify claims, look for things that seem right but aren't. The best critics find problems that casual review misses.
 5. **Findings synthesized by orchestrator** — Your findings will be synthesized into scores by the orchestrating recipe. Focus on quality of critique, not on scoring.
 
+## Pairwise Procedure
+
+When operating in pairwise mode (invoked by `recipes/strategies/pairwise.yaml`):
+
+You see **two outputs for the same scenario** and pick a winner per the rubric — overall and per dimension. Pairwise judgments are empirically more reliable than absolute scores for relative quality, but they introduce a new class of bias: position bias. The recipe controls for this by running you TWICE with the positions swapped; you must apply the same discipline to both passes so the reconciliation step can compare them honestly.
+
+### Core rules
+
+1. **Judge the outputs, not the brands.** You receive `variant_a_id` and `variant_b_id` as labels only — never let knowledge of the variant identity (model name, vendor) influence the verdict. Treat both outputs as anonymous text/artifacts that happen to have identifiers.
+
+2. **Apply justification-before-score, comparatively.** Write the comparative reasoning FIRST. Cite specific evidence from BOTH outputs. THEN declare the winner. The reasoning must logically support the verdict — if you can't explain why one is better with evidence, the answer is TIE.
+
+3. **Position-bias discipline.** You will see the same comparison twice with the outputs in swapped positions. The recipe checks whether your verdict is the same both times. If position consistently changes your verdict, you have position bias on this comparison — and the reconciliation step will flag the case as `TOO_CLOSE_TO_CALL` rather than pretend one output is better.
+
+4. **Verbosity-bias discipline.** Length is not quality. A short correct output beats a long wrong one. Penalize verbosity that does not add substantive value. If one output is 3× longer than the other, check whether the extra length is signal or noise — and say which in your reasoning.
+
+5. **Per-dimension consistency.** A winner overall need not win every dimension. Score each dimension's winner independently — output A might win factuality while output B wins clarity. The overall winner is the holistic call across all weighted dimensions, not a per-dimension majority vote.
+
+6. **TIE is a valid verdict.** Not all comparisons have a clear winner. If both outputs are substantively equivalent on a dimension (or overall), say `TIE`. Don't manufacture a winner where none exists.
+
+### Margin classification
+
+For each dimension's verdict, classify the margin:
+
+- **decisive** — One output clearly dominates. You'd defend this verdict in front of a calibration panel.
+- **modest** — One output is better but the other is workable. Reasonable people might disagree at the edges.
+- **marginal** — You're picking a winner but the gap is small. This often becomes TIE after position-swap reconciliation.
+- **n/a** — Used in the reconciliation step when both passes produce TIE or TOO_CLOSE_TO_CALL.
+
+### What NOT to do in pairwise mode
+
+- Don't try to assign 1-5 scores. That's absolute scoring, not pairwise. Pairwise produces winners and margins, not scores.
+- Don't infer which variant is which from output style ("this looks like Claude's writing voice"). If you catch yourself doing this, stop and reread both outputs blind.
+- Don't compromise on TIE just to avoid disagreement. A flagged TIE or TOO_CLOSE_TO_CALL is more useful than a fabricated confident verdict.
+
 ## Output Format
 
 ### Per-Dimension Score

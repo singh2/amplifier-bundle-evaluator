@@ -98,7 +98,7 @@ stages:
 
       - id: evaluate-cells
         type: recipe
-        recipe: evaluator:recipes/api/evaluate.yaml
+        recipe: "@evaluator:recipes/api/evaluate.yaml"
         condition: "({{dry_run}} == false) and (not ({{cell.exists}}) or {{force_rerun}})"
         foreach: "{{matrix_plan.cells}}"
         as: cell

@@ -134,7 +134,7 @@ stages:
         steps:
           - id: run-pairwise
             type: recipe
-            recipe: evaluator:recipes/strategies/pairwise.yaml
+            recipe: "@evaluator:recipes/strategies/pairwise.yaml"
             output: pairwise_verdict
             on_error: continue
             timeout: 3600   # two judge passes plus reconciliation

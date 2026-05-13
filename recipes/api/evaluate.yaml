@@ -146,7 +146,7 @@ stages:
       # direct recipe share one execution path.
       - id: run-evaluation
         type: recipe
-        recipe: evaluator:recipes/run-evals.yaml
+        recipe: "@evaluator:recipes/run-evals.yaml"
         output: evaluation_results
         timeout: 3600
         step_context:

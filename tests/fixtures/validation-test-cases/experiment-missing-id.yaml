@@ -1,0 +1,5 @@
+# Test fixture: Experiment manifest missing required 'id' field
+hypothesis: "This manifest is missing the 'id' field"
+variants:
+  - id: variant-1
+    judge_model: gpt-5

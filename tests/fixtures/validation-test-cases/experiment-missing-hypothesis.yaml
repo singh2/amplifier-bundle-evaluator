@@ -1,0 +1,5 @@
+# Test fixture: Experiment manifest missing required 'hypothesis' field
+id: test-experiment
+variants:
+  - id: variant-1
+    judge_model: gpt-5

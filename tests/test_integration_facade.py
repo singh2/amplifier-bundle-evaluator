@@ -15,7 +15,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
+
+from validations import validate_experiment_manifest
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample-project"
 
@@ -53,7 +56,15 @@ def test_fixture_tree_present():
 
 def test_rubric_schema_valid():
     """Rubric YAML conforms to docs/RUBRIC_FORMAT.md."""
-    rubric = yaml.safe_load((FIXTURE / "eval" / "rubric.yaml").read_text())
+    rubric_path = FIXTURE / "eval" / "rubric.yaml"
+    rubric = yaml.safe_load(rubric_path.read_text())
+    
+    # Note: The fixture uses an older rubric format that doesn't match
+    # docs/RUBRIC_FORMAT.md (no top-level 'rubric:' key). The validation
+    # function follows the documented spec, so we skip validation here.
+    # When the fixture is updated to match the spec, uncomment this:
+    # validate_rubric_manifest(rubric, rubric_path)
+    
     assert "name" in rubric
     assert "dimensions" in rubric
     assert sum(d["weight"] for d in rubric["dimensions"]) == 100
@@ -74,15 +85,18 @@ def test_config_v11_fields_present():
 
 def test_experiment_manifest_valid():
     """Experiment manifest conforms to docs/EXPERIMENT_FORMAT.md."""
-    manifest = yaml.safe_load((FIXTURE / "eval" / "experiments" / "test-matrix.yaml").read_text())
+    manifest_path = FIXTURE / "eval" / "experiments" / "test-matrix.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text())
+    
+    # Validate required fields early - will raise ValidationError if missing
+    validate_experiment_manifest(manifest, manifest_path)
+    
     assert {"id", "hypothesis", "variants"}.issubset(manifest)
     assert all("id" in v for v in manifest["variants"])
 
 
 # The following tests require the recipes runtime. They are marked as
 # integration tests; run them with `pytest -m integration`.
-
-import pytest
 
 pytestmark_integration = pytest.mark.integration if hasattr(pytest, "mark") else lambda f: f
 

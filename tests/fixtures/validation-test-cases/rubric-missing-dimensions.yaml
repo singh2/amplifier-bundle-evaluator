@@ -1,0 +1,8 @@
+# Test fixture: Rubric manifest missing 'dimensions' field
+rubric:
+  version: "1.0"
+  project: "test-project"
+  created: "2026-04-14T12:00:00Z"
+  description: "Test rubric"
+  verdict:
+    pass_threshold: 4.0

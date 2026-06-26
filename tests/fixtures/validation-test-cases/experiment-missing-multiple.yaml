@@ -1,0 +1,4 @@
+# Test fixture: Experiment manifest missing multiple required fields
+# Missing: id, hypothesis, variants
+baseline:
+  generator_model: nano-banana

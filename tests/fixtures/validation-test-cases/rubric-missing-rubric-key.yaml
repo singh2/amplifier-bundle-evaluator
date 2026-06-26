@@ -1,0 +1,7 @@
+# Test fixture: Rubric manifest missing top-level 'rubric:' key
+version: "1.0"
+project: "test-project"
+dimensions:
+  - name: Quality
+    key: quality
+    weight: 100

@@ -180,8 +180,8 @@ After scoring all dimensions, produce the aggregate:
       "confidence": "high"
     },
     {
-      "dimension_key": "technical-accuracy",
-      "dimension_name": "Technical Accuracy",
+      "dimension_key": "content-fidelity",
+      "dimension_name": "Content Fidelity",
       "justification": "...",
       "evidence_positive": ["..."],
       "evidence_negative": ["..."],

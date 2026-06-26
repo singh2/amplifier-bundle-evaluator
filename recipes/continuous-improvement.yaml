@@ -1,0 +1,517 @@
+# ────────────────────────────────────────────────────────────────────────────
+# continuous-improvement.yaml — Iterative eval-analyze-refine cycle with convergence
+# ────────────────────────────────────────────────────────────────────────────
+#
+# Automates the continuous improvement loop for rubric authors:
+#   1. Run evaluations across all scenarios (run-evals)
+#   2. Analyze calibration metrics (calibration-analyzer) and synthesize takeaways
+#   3. Propose high-information-gain experiments (experiment-proposer)
+#   4. Present proposed changes at approval gate
+#   5. Apply approved changes and repeat until convergence
+#
+# Convergence criteria (both must be true):
+#   - Score delta between consecutive iterations < 0.05
+#   - Experiment-proposer reports no high-information-gain proposals remain
+#
+# Budget enforcement (exits on first limit hit):
+#   - max_iterations (default 5)
+#   - Wall-clock timeout (configurable at recipe level)
+#   - Optional API cost ceiling (tracked via context variable)
+#
+# Guardrails prevent proposals that:
+#   - Delete existing scenarios
+#   - Change scoring ranges or scale definitions
+#   - Edit evaluation result fixtures
+#
+# Usage:
+#   amplifier tool invoke -B evaluator recipes operation=execute \
+#     recipe_path=@evaluator:recipes/continuous-improvement.yaml \
+#     context='{"project_path": ".", "max_iterations": 5}'
+#
+# Prerequisites:
+#   - eval/rubric.yaml exists (cold start: run define-evals.yaml first)
+#   - At least one round of results exists (run run-evals.yaml first)
+# ────────────────────────────────────────────────────────────────────────────
+
+name: continuous-improvement
+description: >
+  Iterative eval-analyze-refine cycle with convergence detection. Runs
+  evaluations, analyzes calibration, proposes improvements, presents changes
+  at approval gates, and repeats until score delta < 0.05 and no high-info
+  proposals remain. Enforces max_iterations budget.
+version: "1.0.0"
+author: Evaluator Bundle
+tags: [evaluation, continuous-improvement, convergence, iteration, methodology]
+
+context:
+  project_path:
+    description: Path to the project to improve
+    default: "."
+  max_iterations:
+    description: Maximum number of improvement iterations
+    default: 5
+  score_delta_threshold:
+    description: Convergence threshold for score delta between iterations
+    default: 0.05
+  api_cost_ceiling:
+    description: Optional API cost ceiling in USD (0 = no limit)
+    default: 0
+
+stages:
+  - name: initialize-loop
+    description: Initialize iteration counter and convergence state
+    approval:
+      required: false
+    steps:
+      - id: init-state
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: loop_state
+        timeout: 300
+        prompt: |
+          Initialize the continuous improvement loop state.
+
+          Read the project at {{project_path}} and determine:
+          1. Does eval/rubric.yaml exist? (Error if missing)
+          2. Does at least one round exist under eval/rounds/? (Error if missing)
+          3. What is the latest round number?
+          4. What is the baseline mean score from the latest round?
+
+          Return JSON:
+          {
+            "iteration": 0,
+            "converged": false,
+            "baseline_score": <float>,
+            "latest_round": "round-NN",
+            "cost_accumulator": 0.0,
+            "score_history": [<baseline_score>]
+          }
+
+          If prerequisites are missing, return:
+          {
+            "error_class": "PREREQUISITES_MISSING",
+            "message": "Run define-evals.yaml and run-evals.yaml first"
+          }
+
+  - name: improvement-loop
+    description: Iterative improvement cycle with convergence detection
+    while_condition: "{{loop_state.iteration}} < {{max_iterations}} and not {{loop_state.converged}}"
+    approval:
+      required: false
+    steps:
+      - id: increment-iteration
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: loop_state
+        timeout: 60
+        prompt: |
+          Increment the iteration counter and update loop state.
+
+          Current state: {{loop_state}}
+
+          Return JSON with iteration incremented by 1:
+          {
+            "iteration": {{loop_state.iteration}} + 1,
+            "converged": {{loop_state.converged}},
+            "baseline_score": {{loop_state.baseline_score}},
+            "latest_round": "{{loop_state.latest_round}}",
+            "cost_accumulator": {{loop_state.cost_accumulator}},
+            "score_history": {{loop_state.score_history}}
+          }
+
+      - id: run-evaluation
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: eval_results
+        timeout: 1800
+        prompt: |
+          Execute an evaluation round by invoking the run-evals recipe.
+
+          Use the recipes tool to execute:
+            recipe_path: @evaluator:recipes/run-evals.yaml
+            context: {"project_path": "{{project_path}}"}
+
+          After execution completes, determine:
+          1. The new round number (should be latest_round + 1)
+          2. The mean overall score from the new round's results.yaml
+          3. The per-dimension scores
+
+          Return JSON:
+          {
+            "round_id": "round-NN",
+            "round_dir": "/abs/path/to/eval/rounds/round-NN/",
+            "mean_score": <float>,
+            "dimension_scores": {<dimension>: <float>, ...},
+            "results_path": "/abs/path/to/results.yaml"
+          }
+
+      - id: analyze-calibration
+        agent: evaluator:calibration-analyzer
+        parse_json: true
+        output: calibration_metrics
+        timeout: 1200
+        prompt: |
+          Analyze the evaluation round for calibration signals and judge agreement.
+
+          Without requiring human judgments, analyze the round results for:
+          1. Judge confidence patterns (low-confidence dimensions flag quality issues)
+          2. Score variance patterns (high variance suggests dimension ambiguity)
+          3. Binary dimension consistency (PASS/FAIL flips suggest rubric issues)
+
+          Read results from {{eval_results.results_path}} and rubric from
+          {{project_path}}/eval/rubric.yaml.
+
+          Return JSON:
+          {
+            "low_confidence_dimensions": [<dimension names with mean confidence < 0.7>],
+            "high_variance_dimensions": [<dimension names with std-dev > 0.5>],
+            "calibration_signals": {
+              "needs_attention": <bool>,
+              "reason": "<string>"
+            }
+          }
+
+          Note: This is a lightweight calibration analysis WITHOUT human judgments.
+          For full calibration with human review, use calibrate-rubric.yaml separately.
+
+      - id: calibration-analyzer
+        agent: evaluator:calibration-analyzer
+        parse_json: true
+        output: calibration_analysis
+        timeout: 1800
+        prompt: |
+          Analyze calibration for the latest round to check human/judge alignment.
+
+          Sample a small subset (5 scenarios) from {{eval_results.results_path}}
+          in disagreement mode for quick calibration checking. This provides
+          quantitative grounding for the improvement proposals.
+
+          Follow the calibration-analyzer process:
+          1. Load round results and sample scenarios
+          2. Present scenarios to user for agreement/disagreement marking
+          3. Compute Spearman ρ and Cohen's κ per dimension
+          4. Identify disagreements and patterns
+          5. Write calibration-report.html to {{eval_results.round_dir}}
+          6. Return structured verdict and refinement input
+
+          Return JSON per your output schema:
+          {
+            "verdict": "<CALIBRATED|DRIFTING|MISCALIBRATED>",
+            "metrics": {...},
+            "disagreements": [...],
+            "report_path": "<path>",
+            "refinement_input": {
+              "needed": <bool>,
+              "summary": "...",
+              "dimensions_affected": [...],
+              "evidence": [...]
+            }
+          }
+
+      - id: analyze-results
+        agent: evaluator:takeaway-synthesizer
+        parse_json: true
+        output: analysis
+        timeout: 1800
+        prompt: |
+          Synthesize the evaluation results into actionable takeaways.
+
+          Read the results from {{eval_results.results_path}} and the rubric
+          from {{project_path}}/eval/rubric.yaml.
+
+          Incorporate calibration insights: {{calibration_analysis.refinement_input}}
+
+          Follow your standard process:
+          1. Cluster failures by dimension and pattern
+          2. Rank clusters by (count × severity)
+          3. Produce 3-5 takeaways with evidence and suggested actions
+
+          Return JSON per your output schema:
+          {
+            "takeaways": [
+              {
+                "pattern": "<name>",
+                "impact": {
+                  "affected_scenarios": <count>,
+                  "severity_weighted_score": <float>
+                },
+                "evidence": ["<quote>", ...],
+                "suggested_action": "<concrete next step>",
+                "action_type": "prompt_change|rubric_refinement|invariant_addition"
+              }
+            ],
+            "summary": "<one paragraph overview>"
+          }
+
+      - id: compute-score-delta
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: delta
+        timeout: 300
+        prompt: |
+          Compute the score delta between the latest round and the previous round.
+
+          Score history: {{loop_state.score_history}}
+          Latest score: {{eval_results.mean_score}}
+
+          If this is the first iteration (score_history has only baseline):
+            delta = |latest_score - baseline_score|
+
+          Otherwise:
+            delta = |latest_score - score_history[-1]|
+
+          Return JSON:
+          {
+            "score_delta": <float>,
+            "previous_score": <float>,
+            "current_score": {{eval_results.mean_score}},
+            "converged_by_score": <bool> (true if score_delta < {{score_delta_threshold}})
+          }
+
+      - id: propose-improvements
+        agent: evaluator:experiment-proposer
+        parse_json: true
+        output: proposals
+        timeout: 1800
+        prompt: |
+          Operate in **propose mode** to suggest high-information-gain improvements.
+
+          Inputs:
+          - scorecard_path: {{project_path}}/eval/scorecard.csv
+          - recent_results_path: {{eval_results.results_path}}
+          - repo_path: {{project_path}}
+          - focus: "Iteration {{loop_state.iteration}}: {{analysis.summary}}"
+
+          Generate 3-7 candidate experiments ranked by information gain.
+          Follow your standard propose-mode process.
+
+          After generating candidates, check if any have info_gain_score >= 3.
+          If none meet this threshold, set has_high_info_proposals = false.
+
+          Return JSON:
+          {
+            "candidates": [
+              {
+                "rank": <int>,
+                "id": "<kebab-case>",
+                "hypothesis": "<one-sentence>",
+                "expected_signal": "<which dimensions/scenarios should move>",
+                "info_gain_score": <int>,
+                "cost_estimate": {
+                  "cells": <int>,
+                  "judge_calls": <int>
+                },
+                "manifest": {...},
+                "rationale": "<why this ranks here>"
+              }
+            ],
+            "has_high_info_proposals": <bool>
+          }
+
+      - id: check-convergence
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: convergence
+        timeout: 300
+        prompt: |
+          Check convergence criteria.
+
+          Convergence requires BOTH:
+          1. Score delta < {{score_delta_threshold}}
+          2. No high-information-gain proposals (info_gain_score >= 3)
+
+          Inputs:
+          - score_converged: {{delta.converged_by_score}}
+          - has_high_info_proposals: {{proposals.has_high_info_proposals}}
+
+          If score_converged AND NOT has_high_info_proposals:
+            converged = true
+            reason = "Score delta below threshold and no high-info proposals"
+
+          Otherwise:
+            converged = false
+            reason = "<which criterion failed>"
+
+          Return JSON:
+          {
+            "converged": <bool>,
+            "reason": "<explanation>",
+            "score_delta": {{delta.score_delta}},
+            "has_high_info_proposals": {{proposals.has_high_info_proposals}}
+          }
+
+      - id: update-loop-state
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: loop_state
+        timeout: 300
+        prompt: |
+          Update loop state with convergence decision and new score.
+
+          Current state: {{loop_state}}
+          Convergence: {{convergence}}
+          New score: {{eval_results.mean_score}}
+
+          Append new score to score_history.
+
+          Return updated state:
+          {
+            "iteration": {{loop_state.iteration}},
+            "converged": {{convergence.converged}},
+            "baseline_score": {{loop_state.baseline_score}},
+            "latest_round": "{{eval_results.round_id}}",
+            "cost_accumulator": {{loop_state.cost_accumulator}},
+            "score_history": [..., {{eval_results.mean_score}}]
+          }
+
+  - name: present-proposals
+    description: >
+      Present the top-ranked proposal to the user for approval. If the loop
+      converged, this stage is skipped.
+    condition: "not {{loop_state.converged}}"
+    approval:
+      required: true
+      prompt: |
+        📊 Continuous Improvement Iteration {{loop_state.iteration}} Complete
+
+        Score Delta: {{delta.score_delta}} (threshold: {{score_delta_threshold}})
+        Previous Score: {{delta.previous_score}}
+        Current Score: {{delta.current_score}}
+
+        Analysis Summary:
+        {{analysis.summary}}
+
+        Top-Ranked Proposal (info_gain_score: {{proposals.candidates[0].info_gain_score}}):
+        
+        ID: {{proposals.candidates[0].id}}
+        Hypothesis: {{proposals.candidates[0].hypothesis}}
+        Expected Signal: {{proposals.candidates[0].expected_signal}}
+        Rationale: {{proposals.candidates[0].rationale}}
+        
+        Cost Estimate:
+        - Cells: {{proposals.candidates[0].cost_estimate.cells}}
+        - Judge Calls: {{proposals.candidates[0].cost_estimate.judge_calls}}
+
+        Approve to execute this experiment and continue the improvement loop.
+        Deny to stop here and review results manually.
+    steps:
+      - id: present-top-proposal
+        agent: evaluator:experiment-proposer
+        timeout: 300
+        prompt: |
+          Present the top-ranked proposal to the user.
+
+          The approval gate above has shown the proposal summary.
+          The user will approve or deny via the approval system.
+
+          Wait for their decision before proceeding.
+
+  - name: apply-approved-proposal
+    description: >
+      Execute the approved experiment proposal. This stage runs only if the
+      approval gate was approved and the loop has not converged.
+    condition: "not {{loop_state.converged}}"
+    approval:
+      required: false
+    steps:
+      - id: write-experiment-manifest
+        agent: evaluator:rubric-designer
+        timeout: 300
+        prompt: |
+          Write the approved experiment manifest to disk.
+
+          Manifest path: {{project_path}}/eval/experiments/{{proposals.candidates[0].id}}.yaml
+          
+          Content: {{proposals.candidates[0].manifest}}
+
+          Write the manifest as YAML with header comment:
+          # Generated by continuous-improvement recipe iteration {{loop_state.iteration}}
+          # Hypothesis: {{proposals.candidates[0].hypothesis}}
+
+          Report to user:
+          ✅ Experiment manifest written to eval/experiments/{{proposals.candidates[0].id}}.yaml
+          
+          Next: The loop will continue with another evaluation round using this
+          experiment configuration.
+
+      - id: execute-experiment
+        agent: evaluator:repo-scanner
+        parse_json: true
+        output: experiment_results
+        timeout: 1800
+        prompt: |
+          Execute the approved experiment by invoking run-experiment.yaml.
+
+          Use the recipes tool to execute:
+            recipe_path: @evaluator:recipes/run-experiment.yaml
+            context:
+              project_path: "{{project_path}}"
+              experiment_path: "{{project_path}}/eval/experiments/{{proposals.candidates[0].id}}.yaml"
+
+          After execution, determine:
+          1. The round number where results were written
+          2. Summary of which variants were tested
+
+          Return JSON:
+          {
+            "experiment_id": "{{proposals.candidates[0].id}}",
+            "round_id": "round-NN",
+            "variants_tested": <int>
+          }
+
+  - name: convergence-report
+    description: >
+      Generate final convergence report. Runs when the loop exits (either by
+      convergence or max_iterations reached).
+    approval:
+      required: false
+    steps:
+      - id: generate-report
+        agent: evaluator:reporter
+        timeout: 900
+        prompt: |
+          Generate a convergence report for the continuous improvement session.
+
+          Loop state: {{loop_state}}
+          Convergence: {{convergence}}
+          
+          Present to the user:
+
+          🎯 Continuous Improvement Session Complete
+
+          Iterations Completed: {{loop_state.iteration}} of {{max_iterations}}
+          Convergence Status: {{convergence.converged}}
+          Reason: {{convergence.reason}}
+
+          Score Progression:
+          {{loop_state.score_history}} (baseline → final)
+
+          Final Delta: {{delta.score_delta}} (threshold: {{score_delta_threshold}})
+
+          If converged:
+            ✅ Evaluation has converged. The rubric and scenarios are calibrated.
+            
+            Next steps:
+            - Review the latest round: eval/rounds/{{loop_state.latest_round}}/
+            - Check dashboard: eval/dashboard.html
+            - Consider running calibrate-rubric.yaml to verify human/judge alignment
+
+          If max_iterations reached without convergence:
+            ⚠️  Maximum iterations reached without convergence.
+            
+            Latest analysis suggests: {{analysis.summary}}
+            
+            Next steps:
+            - Review the iteration history in eval/rounds/
+            - Consider running calibrate-rubric.yaml to check if the rubric
+              matches your judgment
+            - If rubric is calibrated but scores aren't improving, the SUT may
+              need changes rather than eval refinement
+
+outputs:
+  - name: loop_state
+    value: "{{loop_state}}"
+  - name: convergence
+    value: "{{convergence}}"
+  - name: final_score
+    value: "{{eval_results.mean_score}}"

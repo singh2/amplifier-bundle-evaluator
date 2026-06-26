@@ -275,7 +275,16 @@ The bundle landed in three phases of an additive v1.1 plan; two phases are defer
 | **3 — Dashboard quality** | ✅ Done | Variant Matrix view + hover-prompt + multi-judge toggle (Same-Family / Adversarial / Cross-Vendor), §9 Anti-Pattern Catalog (24 banned patterns), 12-criterion `AESTHETIC_RUBRIC.md`, reporter pre-flight + self-eval loop |
 | **4 — Polish** | ⏳ Deferred | Real fan-out for `multi-jury.yaml` and `adversarial-critics.yaml` (currently single delegations with embedded fan-out instructions to the judge), `type: agent` and `type: command` SUT dispatchers (currently stubbed with `NOT_IMPLEMENTED`), non-bundle-repo guidance in `repo-scanner`, `COMPOSITION.md` for downstream bundles |
 
-**The auto-research / improvement loop** (ratchet loops, convergence detection, automatic SUT mutation) is **explicitly out of scope** for this bundle. It will live in a separate future `amplifier-bundle-improvement-loop` that calls `recipes/api/evaluate.yaml` as a stable composition seam.
+**Continuous Improvement Loop** — The `continuous-improvement.yaml` recipe automates the eval-analyze-refine cycle with convergence detection. It iteratively runs evaluations, analyzes calibration metrics, proposes high-information-gain experiments, presents changes at approval gates, and repeats until score delta < 0.05 and no high-info proposals remain. Budget enforcement via max_iterations (default 5), wall-clock timeout, and optional API cost ceiling.
+
+Usage:
+```bash
+amplifier tool invoke -B evaluator recipes operation=execute \
+  recipe_path=@evaluator:recipes/continuous-improvement.yaml \
+  context='{"project_path": ".", "max_iterations": 5}'
+```
+
+Prerequisites: eval/rubric.yaml and at least one round of results (run `define-evals.yaml` and `run-evals.yaml` first).
 
 See [`docs/plans/2026-05-05-evaluator-bundle-experiments-and-self-eval-design.md`](docs/plans/2026-05-05-evaluator-bundle-experiments-and-self-eval-design.md) for the full v1.1 design rationale and the explicit boundary discipline.
 

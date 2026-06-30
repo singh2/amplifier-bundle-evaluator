@@ -1,0 +1,64 @@
+#!/bin/bash
+# Test runner script for understudy package
+# Expected by the broker for journey verification
+
+set -e
+
+echo "==============================================="
+echo "Understudy Test Runner"
+echo "==============================================="
+echo ""
+
+# Check if pip is available
+if command -v pip3 &> /dev/null; then
+    PIP_CMD="pip3"
+elif command -v pip &> /dev/null; then
+    PIP_CMD="pip"
+else
+    echo "⚠️  Warning: pip not found. Assuming dependencies are already installed."
+    PIP_CMD=""
+fi
+
+# Install dependencies if pip is available
+if [ -n "$PIP_CMD" ]; then
+    echo "Installing dependencies..."
+    $PIP_CMD install --quiet pydantic pytest || {
+        echo "❌ Failed to install dependencies"
+        exit 1
+    }
+    echo "✓ Dependencies installed"
+    echo ""
+fi
+
+# Set PYTHONPATH to include src directory for imports
+export PYTHONPATH="${PWD}/src:${PYTHONPATH}"
+
+# Test that imports work before running tests
+echo "Testing imports..."
+python3 -c "from understudy.types import Rubric, RubricDimension; print('✓ Imports successful')" || {
+    echo "❌ Import test failed"
+    echo "   Make sure pydantic is installed: pip install pydantic"
+    exit 1
+}
+
+echo ""
+echo "Running tests..."
+echo "==============================================="
+
+# Run pytest with verbose output
+python3 -m pytest tests/test_types.py -v
+
+# Capture exit code
+TEST_EXIT_CODE=$?
+
+echo ""
+echo "==============================================="
+
+if [ $TEST_EXIT_CODE -eq 0 ]; then
+    echo "✅ All tests passed!"
+else
+    echo "❌ Tests failed with exit code $TEST_EXIT_CODE"
+    exit $TEST_EXIT_CODE
+fi
+
+echo "==============================================="

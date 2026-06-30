@@ -380,3 +380,4 @@ The future `amplifier-bundle-improvement-loop` will call this facade as a stable
 ## License
 
 Private repo. License TBD. Until a LICENSE file lands, treat as "all rights reserved."
+<!-- guard clean test: innocuous note -->
